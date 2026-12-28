@@ -141,7 +141,7 @@ class SliceConfig(QFrame):
         self.convert_btn.setCursor(Qt.PointingHandCursor)
         self.convert_btn.setMinimumHeight(38)
         self.convert_btn.setMinimumWidth(150)
-        self.convert_btn.clicked.connect(self.convert_clicked.emit)
+        self.convert_btn.clicked.connect(self._on_convert_btn)
         action_bar.addWidget(self.convert_btn)
 
         layout.addLayout(action_bar)
@@ -236,6 +236,16 @@ class SliceConfig(QFrame):
     # UI HANDLERS
     # ================================================================
 
+    def _on_convert_btn(self):
+        # Pastikan jam yang sedang diketik ikut terpakai
+        if not self._is_full_time():
+            self.start_input.commit()
+            self.end_input.commit()
+        self.convert_clicked.emit()
+
+    def _is_full_time(self) -> bool:
+        return self.state.options.full_time and self.state.mode == 'manual'
+
     def _on_start_changed(self, h, m, s):
         self.state.set_manual_time_from_parts('start', h, m, s)
 
@@ -277,12 +287,13 @@ class SliceConfig(QFrame):
             self.desc_input.blockSignals(False)
 
     def _on_state_start_changed(self, value):
-        if not self.start_input.hasFocus():
+        # Sama dengan yang tampil -> jangan ganggu user yang sedang mengetik
+        if self.start_input.get_value() != value:
             self.start_input.set_value(value)
         self._validate_time_range()
 
     def _on_state_end_changed(self, value):
-        if not self.end_input.hasFocus():
+        if self.end_input.get_value() != value:
             self.end_input.set_value(value)
         self._validate_time_range()
 

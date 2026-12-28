@@ -352,6 +352,55 @@ class TestConverterFlow(unittest.TestCase):
         self.assertEqual([r['Status'][:16] for r in self.timelog()][1:],
                          ['OK', 'WARNING: 1 baris'])
 
+    # ---- Bug 4 ----
+
+    def _shown(self, time_input):
+        return ":".join(f.text() for f in (time_input.hh, time_input.mm, time_input.ss))
+
+    def test_time_input_display_always_equals_state(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+
+        self.win.show()
+        self.win.activateWindow()
+        self._app.processEvents()
+        ti = self.page.slice_config.end_input
+        self.state.set_manual_end("09:05:00")
+
+        # Menit 75 -> dibatasi ke 59, di layar maupun di state
+        ti.mm.setFocus()
+        ti.mm.selectAll()
+        QTest.keyClicks(ti.mm, "75")
+        self.assertEqual(self._shown(ti), "09:59:00")
+        self.assertEqual(self.state.manual_end, "09:59:00")
+
+        # Satu digit langsung dipakai, dan mengetik digit kedua tetap bisa
+        ti.mm.setFocus()
+        ti.mm.selectAll()
+        QTest.keyClicks(ti.mm, "1")
+        self.assertEqual(self.state.manual_end, "09:01:00")
+        QTest.keyClicks(ti.mm, "2")
+        self.assertEqual(self._shown(ti), "09:12:00")
+        self.assertEqual(self.state.manual_end, "09:12:00")
+
+        # Dikosongkan lalu pindah -> 00
+        ti.mm.setFocus()
+        ti.mm.selectAll()
+        QTest.keyClick(ti.mm, Qt.Key_Delete)
+        self.page.slice_config.desc_input.setFocus()
+        self._app.processEvents()
+        self.assertEqual(self._shown(ti), "09:00:00")
+        self.assertEqual(self.state.manual_end, "09:00:00")
+
+    def test_time_input_committed_on_convert_click(self):
+        # Kolom masih kosong/fokus saat Convert ditekan (tanpa event pindah fokus)
+        ti = self.page.slice_config.end_input
+        self.state.set_manual_end("09:05:00")
+        ti.mm.clear()
+        self.page.slice_config.convert_btn.click()
+        self.assertEqual(self._shown(ti), "09:00:00")
+        self.assertEqual(self.state.manual_end, "09:00:00")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

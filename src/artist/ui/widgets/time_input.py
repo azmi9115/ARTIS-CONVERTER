@@ -1,7 +1,7 @@
 """HH:MM:SS input widget — dengan auto-tab chain."""
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLineEdit, QLabel
-from PyQt5.QtCore import Qt, pyqtSignal, QEvent, QTimer
-from PyQt5.QtGui import QIntValidator
+from PyQt5.QtCore import Qt, pyqtSignal, QEvent, QRegExp, QTimer
+from PyQt5.QtGui import QRegExpValidator
 
 
 def _input_style():
@@ -48,7 +48,7 @@ class TimeInput(QWidget):
     """Widget input HH:MM:SS dengan auto-tab.
 
     Signals:
-        changed(h, m, s) — emit saat user selesai ubah suatu field
+        changed(h, m, s) — emit setiap nilai yang tampil berubah oleh user
         completed()      — emit saat field SS selesai diisi (2 digit)
     """
 
@@ -62,9 +62,9 @@ class TimeInput(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        self.hh = self._make_field(max_value=23, placeholder='HH')
-        self.mm = self._make_field(max_value=59, placeholder='MM')
-        self.ss = self._make_field(max_value=59, placeholder='SS')
+        self.hh = self._make_field(placeholder='HH')
+        self.mm = self._make_field(placeholder='MM')
+        self.ss = self._make_field(placeholder='SS')
 
         layout.addWidget(self.hh, 1)
         layout.addWidget(self._make_label(':'))
@@ -82,12 +82,14 @@ class TimeInput(QWidget):
     # BUILD
     # ================================================================
 
-    def _make_field(self, max_value, placeholder):
+    def _make_field(self, placeholder):
         field = _DigitField()
         field.setMaxLength(2)
         field.setPlaceholderText(placeholder)
         field.setAlignment(Qt.AlignCenter)
-        field.setValidator(QIntValidator(0, max_value, self))
+        # Rentang TIDAK dibatasi di validator: editingFinished tidak terpancar
+        # selama validator belum menerima isi. Batas dipasang di _normalize_fields.
+        field.setValidator(QRegExpValidator(QRegExp("[0-9]{0,2}"), self))
         field.setStyleSheet(_input_style())
         field.setFixedHeight(34)
         field.setMinimumWidth(38)
@@ -106,7 +108,10 @@ class TimeInput(QWidget):
 
     def _on_field_text_changed(self, text):
         sender = self.sender()
-        if len(text) == 2:
+        if len(text) == 1:
+            self._emit_changed()
+        elif len(text) == 2:
+            self.commit()
             if sender == self.hh:
                 self.mm.setFocus()
             elif sender == self.mm:
@@ -117,28 +122,25 @@ class TimeInput(QWidget):
 
     def _on_field_editing_finished(self):
         """Normalize nilai saat user selesai edit suatu field."""
+        self.commit()
+
+    def commit(self):
+        """Rapikan isi field lalu emit nilainya, supaya tampilan = nilai terpakai."""
         self._normalize_fields()
-        # Emit changed dengan nilai saat ini
+        self._emit_changed()
+
+    def _emit_changed(self):
         self.changed.emit(self.hh.text(), self.mm.text(), self.ss.text())
 
     def _normalize_fields(self):
-        """Normalize semua field ke format 2 digit."""
+        """Normalize semua field ke 2 digit dalam rentang; kosong menjadi 00."""
         for field, max_v in ((self.hh, 23), (self.mm, 59), (self.ss, 59)):
-            text = field.text().strip()
-            if not text:
-                continue
-            try:
-                v = int(text)
-                if v > max_v:
-                    v = max_v
-                normalized = "{:02d}".format(v)
-                if field.text() != normalized:
-                    field.blockSignals(True)
-                    field.setText(normalized)
-                    field.blockSignals(False)
-            except ValueError:
+            text = field.text()
+            value = int(text) if text.isdigit() else 0
+            normalized = "{:02d}".format(min(value, max_v))
+            if field.text() != normalized:
                 field.blockSignals(True)
-                field.clear()
+                field.setText(normalized)
                 field.blockSignals(False)
 
     # ================================================================
