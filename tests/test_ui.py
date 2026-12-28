@@ -401,6 +401,16 @@ class TestConverterFlow(unittest.TestCase):
         self.assertEqual(self._shown(ti), "09:00:00")
         self.assertEqual(self.state.manual_end, "09:00:00")
 
+    # ---- Bug 5 ----
+
+    def test_colon_radio_changes_state(self):
+        cm = self.page.custom_mode
+        cm.radio_colon.click()
+        self.assertEqual(self.state.options.limitter, 'colon')
+        self.assertTrue(cm.radio_colon.isChecked())
+        cm.radio_space.click()
+        self.assertEqual(self.state.options.limitter, 'space')
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -146,12 +146,8 @@ class CustomMode(QFrame):
             self.hint_label.setText("Full Time hanya di Manual")
 
     def _on_limitter_changed(self, checked):
-        if not checked:
-            return
-        if self.radio_space.isChecked():
-            self.state.set_limitter('space')
-        else:
-            self.state.set_limitter('colon')
+        # Hanya radio_space.toggled yang tersambung: False berarti Colon dipilih
+        self.state.set_limitter('space' if checked else 'colon')
 
     def _on_flutter_toggled(self, checked):
         self.state.set_flutter(checked, is_user=True)
