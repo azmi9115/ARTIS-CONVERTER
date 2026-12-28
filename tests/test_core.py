@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
 
 from artist.core.converter import (
     ConvertJob,
+    assign_unique_output_names,
     compute_job_output_path,
     do_full_convert,
     stream_magali_data,
@@ -386,6 +387,45 @@ class TestConverterPipeline(unittest.TestCase):
                     output_temp=tmp_out,
                     cancel_check=lambda: True,
                 )
+
+
+class TestUniqueBatchOutput(unittest.TestCase):
+    """Bug 1: job dalam satu batch tidak boleh saling menimpa."""
+
+    def _jobs(self, td, descs, **kw):
+        art = _write_sample_art(td / "parameter1.art")
+        mag = _write_sample_magali(td / "OPS522_FN277_24092026_10.txt")
+        db = ParameterDB.from_file(art)
+        return [ConvertJob(magali_path=mag, output_dir=td / "out", parameter_db=db,
+                           aircraft="PD1", start_time="02:26:42",
+                           end_time="02:26:43", description=d, **kw)
+                for d in descs]
+
+    def test_duplicates_get_suffix_and_header_matches(self):
+        with tempfile.TemporaryDirectory() as td:
+            jobs = self._jobs(Path(td), ["Trim", "trim", "Stall", "Trim", "Trim_2"])
+            assign_unique_output_names(jobs)
+            planned = [compute_job_output_path(j).name for j in jobs]
+            base = "PD1_OPS522_FN277_24092026_{}_10.0xl"
+            # Trim_2 & Stall tidak bentrok dengan nama asli lain -> tidak berubah
+            self.assertEqual(planned, [base.format(d) for d in (
+                "Trim", "trim_3", "Stall", "Trim_4", "Trim_2")])
+            for job, name in zip(jobs, planned):
+                res = do_full_convert(job)
+                self.assertEqual(res.output_path.name, name)
+                first = res.output_path.read_text(encoding='utf-8').splitlines()[0]
+                self.assertEqual(first.split(": ", 1)[1] + ".0xl", name)
+            self.assertEqual(len(list((Path(td) / "out").glob("*.0xl"))), 5)
+
+    def test_original_filename_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            jobs = self._jobs(Path(td), ["A", "B", "C"], use_original=True)
+            assign_unique_output_names(jobs)
+            self.assertEqual(
+                [compute_job_output_path(j).name for j in jobs],
+                ["PD1_OPS522_FN277_24092026_10.0xl",
+                 "PD1_OPS522_FN277_24092026_2_10.0xl",
+                 "PD1_OPS522_FN277_24092026_3_10.0xl"])
 
 
 class TestTestLogAndScannerAndUtils(unittest.TestCase):

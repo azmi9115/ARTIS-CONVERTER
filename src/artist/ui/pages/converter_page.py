@@ -8,7 +8,9 @@ from PyQt5.QtWidgets import (
     QFileDialog, QMessageBox,
 )
 
-from ...core.converter import ConvertJob, compute_job_output_path
+from ...core.converter import (
+    ConvertJob, assign_unique_output_names, compute_job_output_path,
+)
 from ...core.file_header import validate_output_filename
 from ...core.filename_parser import parse_magali_filename
 from ...core.settings import SettingsManager
@@ -906,8 +908,13 @@ class ConverterPage(QWidget):
 
         if not self._validate_jobs_filenames(jobs):
             return
+        n_renamed = assign_unique_output_names(jobs)
         if not self._confirm_overwrite_jobs(jobs):
             return
+
+        if n_renamed:
+            self.event_log.emit('info', '·',
+                "{} nama output kembar diberi akhiran _2, _3, dst.".format(n_renamed))
 
         # Log info invalid rows di event stream
         for r, err in invalid_rows:

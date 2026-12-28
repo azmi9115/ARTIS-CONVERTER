@@ -3,7 +3,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
 from .exceptions import ConversionCancelled
 from .file_header import create_file_header, create_output_filename
@@ -39,6 +39,7 @@ class ConvertJob:
     use_original: bool = False
     flutter_format: bool = False
     full_time: bool = False
+    name_suffix: str = ''  # pembeda nama output dalam satu batch ('2', '3', ...)
 
 
 @dataclass
@@ -150,21 +151,57 @@ def stream_magali_data(
     return ConvertResult(total_rows, selected_rows)
 
 
+def _output_description(job: ConvertJob) -> Optional[str]:
+    """Bagian deskripsi pada nama output & header, termasuk pembeda batch."""
+    desc = None if job.use_original else job.description
+    if not job.name_suffix:
+        return desc
+    desc = (desc or '').strip()
+    return "{}_{}".format(desc, job.name_suffix) if desc else job.name_suffix
+
+
 def compute_job_output_path(job: ConvertJob) -> Path:
     """Hitung path output .0xl untuk satu ConvertJob tanpa menjalankan convert."""
-    magali_path = Path(job.magali_path)
-    file_info = parse_magali_filename(magali_path)
-    desc = None if job.use_original else job.description
+    file_info = parse_magali_filename(Path(job.magali_path))
     output_filename = create_output_filename(
         parameter_type=job.aircraft,
         ops=file_info.ops,
         fn=file_info.fn,
         date_of_operation=file_info.date_of_operation,
         additional=file_info.additional,
-        description=desc,
+        description=_output_description(job),
         data_rate=file_info.data_rate,
     )
     return Path(job.output_dir) / output_filename
+
+
+def assign_unique_output_names(jobs: List[ConvertJob]) -> int:
+    """Beri name_suffix pada job yang nama outputnya bentrok dalam satu batch.
+
+    Job pertama dengan nama tertentu tidak berubah; berikutnya mendapat '2', '3', dst.
+    Perbandingan tanpa membedakan huruf besar/kecil (filesystem Windows).
+
+    Returns:
+        Jumlah job yang namanya diberi pembeda.
+    """
+    def key(job):
+        return str(compute_job_output_path(job)).lower()
+
+    # Nama asli semua job dipesan dulu supaya sufiks tidak merebut nama job lain
+    reserved = {key(job) for job in jobs}
+    used = set()
+    renamed = 0
+    for job in jobs:
+        if key(job) in used:
+            n = 2
+            job.name_suffix = str(n)
+            while key(job) in reserved:
+                n += 1
+                job.name_suffix = str(n)
+            reserved.add(key(job))
+            renamed += 1
+        used.add(key(job))
+    return renamed
 
 
 def do_full_convert(
@@ -249,17 +286,7 @@ def do_full_convert(
         if status_cb:
             status_cb("Creating output file...")
 
-        desc = None if job.use_original else job.description
-        output_filename = create_output_filename(
-            parameter_type=job.aircraft,
-            ops=file_info.ops,
-            fn=file_info.fn,
-            date_of_operation=file_info.date_of_operation,
-            additional=file_info.additional,
-            description=desc,
-            data_rate=file_info.data_rate,
-        )
-        output_path = output_dir / output_filename
+        output_path = compute_job_output_path(job)
 
         # ---- 7. Write final ----
         if status_cb:
@@ -271,7 +298,7 @@ def do_full_convert(
             fn=file_info.fn,
             date_of_operation=file_info.date_of_operation,
             additional=file_info.additional,
-            description=desc,
+            description=_output_description(job),
             data_rate=file_info.data_rate,
             number_of_data=convert_res.selected_rows,
             number_of_parameter=len(mapped),

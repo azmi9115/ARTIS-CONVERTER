@@ -193,5 +193,115 @@ class TestUIFixes(unittest.TestCase):
                 SettingsManager.reset_instance()
 
 
+@unittest.skipUnless(HAS_PYQT5, "PyQt5 tidak tersedia di interpreter Python ini")
+class TestConverterFlow(unittest.TestCase):
+    """Alur konversi lewat MainWindow dengan data & settings sementara."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from unittest import mock
+        from PyQt5.QtWidgets import QMessageBox
+        from artist.core.settings import SettingsManager
+        from artist.ui.main_window import MainWindow
+
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.dir = Path(self._td.name)
+        self.mgr = SettingsManager(path=self.dir / "settings.json")
+        self.mgr.set('behavior.auto_load_last_operation', False)
+        self.mgr.set('behavior.auto_load_last_testlog', False)
+        self.mgr.set('behavior.confirm_exit', False)
+        self.mgr.set('behavior.cache_time_metadata', False)
+        self.mgr.save()
+        SettingsManager._instance = self.mgr
+        self.addCleanup(SettingsManager.reset_instance)
+
+        self.questions = []
+
+        def question(parent, title, text, *args, **kwargs):
+            self.questions.append(text)
+            return QMessageBox.Yes
+
+        patcher = mock.patch.object(QMessageBox, 'question', side_effect=question)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.win = MainWindow()
+        self.addCleanup(self.win.close)
+        self.page = self.win.converter_page
+        self.state = self.win.app_state
+        self.events = []
+        self.toasts = []
+        self.page.event_log.connect(lambda t, i, x: self.events.append((t, x)))
+        self.page.toast.connect(lambda t, x: self.toasts.append((t, x)))
+
+    def write_magali(self, times, row="{}|1.0|2.0|",
+                     name="OPS522_FN277_24092026_10.txt"):
+        path = self.dir / name
+        lines = ["H1", "H2", "H3", "TIME|13010|13020|", "---"]
+        lines += [row.format(t) for t in times]
+        path.write_bytes(("\r\n".join(lines) + "\r\n").encode('utf-8'))
+        return path
+
+    def wait(self, cond, timeout=10):
+        import time
+        limit = time.time() + timeout
+        while not cond():
+            self._app.processEvents()
+            self.assertLess(time.time(), limit, "timeout")
+            time.sleep(0.002)
+        self._app.processEvents()
+
+    def load_source(self, path):
+        from artist.core.scanner import MagaliFile
+        self.state.clear_source()
+        self.page._on_file_selected(MagaliFile(path, 10))
+        self.wait(lambda: self.state.source is not None)
+
+    def load_testlog(self, rows):
+        path = self.dir / "TESTLOG.csv"
+        path.write_text("No,Start Time,End Time,Description\n" + "".join(
+            "{},{}\n".format(i + 1, r) for i, r in enumerate(rows)), encoding='utf-8')
+        self.state.set_mode('testlog')
+        self.page._load_testlog_file(path)
+        self.page.testlog_config._toggle_select_all()
+        return path
+
+    def convert(self):
+        self.events.clear()
+        self.toasts.clear()
+        self.questions.clear()
+        self.page._on_convert()
+        self.wait(lambda: not self.page._is_converting)
+
+    def outputs(self):
+        return sorted(p.name for p in self.dir.glob("*.0xl"))
+
+    def timelog(self):
+        import csv
+        with open(self.dir / "TIMELOG.csv", encoding='utf-8', newline='') as f:
+            return list(csv.DictReader(f))
+
+    # ---- Bug 1 ----
+
+    def test_batch_duplicate_descriptions_do_not_overwrite(self):
+        self.load_source(self.write_magali(
+            ["09:00:0{}.000".format(i) for i in range(9)]))
+        self.load_testlog(["09:00:01,09:00:02,Trim", "09:00:03,09:00:05,TRIM",
+                           "09:00:06,09:00:07,Stall"])
+        self.convert()
+        names = ["PD1_OPS522_FN277_24092026_{}_10.0xl".format(d)
+                 for d in ("Trim", "TRIM_2", "Stall")]
+        self.assertEqual(self.outputs(), sorted(names))
+        self.assertEqual([r['Output File'] for r in self.timelog()], names)
+        # Konversi ulang: dialog overwrite menyebut nama file yang sebenarnya
+        self.convert()
+        for name in names:
+            self.assertEqual(self.questions[0].count(name), 1)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
