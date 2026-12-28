@@ -5,7 +5,7 @@ from typing import Callable, Dict, Optional
 from .exceptions import ConversionCancelled
 from .magali_reader import read_magali_header
 from .time_cache import get_cached_metadata, set_cached_metadata
-from .time_utils import track_midnight
+from .time_utils import normalize_irig_time, track_midnight
 
 
 def analyze_magali_file(
@@ -71,7 +71,7 @@ def analyze_magali_file(
             sep_pos = line.find('|')
             if sep_pos < 0:
                 continue
-            time_str = line[:sep_pos].strip()
+            time_str = normalize_irig_time(line[:sep_pos])
             if len(time_str) < 8:
                 continue
 

@@ -312,6 +312,42 @@ class TestConverterPipeline(unittest.TestCase):
             # 02:26:44.000 adalah tepat end+1s -> harus TIDAK masuk
             self.assertNotIn("02 26 44.000", content)
 
+    def test_comma_decimal_time_same_as_dot(self):
+        """Export MAGALI dengan locale koma: '02:26:42,0701' = '02:26:42.0701'."""
+        rows = ("H1\nH2\nH3\nTIME|13010|\n---\n"
+                "02:26:41.9701 |1|\n"
+                "02:26:42.0701 |2|\n"
+                "02:26:42.9701 |3|\n"
+                "02:26:43.0701 |4|\n")
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            db = ParameterDB.from_file(_write_sample_art(td_path / "parameter1.art"))
+            for flutter in (False, True):
+                outputs = []
+                for sep in '.,':
+                    folder = td_path / "{}_{}".format(ord(sep), flutter)
+                    folder.mkdir()
+                    mag = folder / "OPS522_FN277_24092026_10.txt"
+                    mag.write_text(rows.replace('.', sep), encoding='utf-8')
+                    res = do_full_convert(ConvertJob(
+                        magali_path=mag, output_dir=folder, parameter_db=db,
+                        aircraft="PD1", start_time="02:26:42", end_time="02:26:42",
+                        description="Koma", flutter_format=flutter,
+                    ))
+                    self.assertEqual(res.selected_rows, 2)
+                    outputs.append(res.output_path.read_text(encoding='utf-8'))
+                self.assertIn("42.070", outputs[1])
+                self.assertEqual(outputs[0], outputs[1])
+
+    def test_analyzer_normalizes_comma_time(self):
+        with tempfile.TemporaryDirectory() as td:
+            mag = Path(td) / "OPS522_FN277_24092026_10.txt"
+            mag.write_text("H1\nH2\nH3\nTIME|13010|\n---\n"
+                           "02:26:41,9701 |1|\n02:26:43,0701 |2|\n", encoding='utf-8')
+            meta = analyze_magali_file(mag, use_cache=False)
+            self.assertEqual(meta['first_time'], "02:26:41.9701")
+            self.assertEqual(meta['last_time'], "02:26:43.0701")
+
     def test_exact_start_3_decimal_included(self):
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)

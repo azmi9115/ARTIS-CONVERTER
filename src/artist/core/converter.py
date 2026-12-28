@@ -16,7 +16,7 @@ from .formatter import (
 from .magali_reader import read_magali_header
 from .parameter_db import ParameterDB
 from .parameter_mapper import map_parameters
-from .time_utils import create_time_boundaries, track_midnight
+from .time_utils import create_time_boundaries, normalize_irig_time, track_midnight
 
 
 @dataclass
@@ -182,7 +182,7 @@ def stream_magali_data(
                 if sep_pos < 0:
                     continue
 
-                irig_time = line[:sep_pos].strip()
+                irig_time = normalize_irig_time(line[:sep_pos])
                 if len(irig_time) < 8:
                     continue
 

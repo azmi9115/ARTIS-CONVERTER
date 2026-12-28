@@ -53,6 +53,11 @@ def create_time_boundaries(start_time: str, end_time: str):
     return start_key, end_key
 
 
+def normalize_irig_time(raw: str) -> str:
+    """Rapikan jam dari file MAGALI; desimal koma (locale Indonesia) menjadi titik."""
+    return raw.strip().replace(',', '.')
+
+
 def track_midnight(day: int, prev_time: str, time_str: str) -> int:
     """Hari ke-berapa baris ini (0 = hari awal file), dari loncatan jam antar baris.
 
