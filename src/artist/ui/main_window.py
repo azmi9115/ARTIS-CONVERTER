@@ -521,6 +521,9 @@ class MainWindow(QMainWindow):
         self.event_stream.setVisible(show_extras)
         self.status_bar.setVisible(show_extras)
 
+        # TestLog & Parameters punya toolbar bertombol di bawah header
+        self.toast_manager.set_top_offset(58 if page == 'converter' else 168)
+
         self._sync_nav_buttons()
 
     def _open_settings(self):

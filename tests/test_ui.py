@@ -581,6 +581,25 @@ class TestConverterFlow(unittest.TestCase):
             widget = widget.parentWidget()
         return widget
 
+    def test_toasts_below_toolbar_on_other_pages(self):
+        from PyQt5.QtCore import QPoint, QRect
+        from PyQt5.QtWidgets import QPushButton
+        from artist.ui.widgets.toast import Toast
+
+        self.win.resize(1024, 640)
+        self.win.show()
+        for name in ('testlog', 'parameters'):
+            self.win._switch_page(name)
+            for i in range(3):
+                self.win.show_toast('success', "Toast {}".format(i))
+            self._app.processEvents()
+            toasts = [t for t in self.win.findChildren(Toast) if t.isVisible()]
+            for btn in self.win.stack.currentWidget().findChildren(QPushButton):
+                if btn.isVisible():
+                    area = QRect(btn.mapTo(self.win, QPoint(0, 0)), btn.size())
+                    for t in toasts:
+                        self.assertFalse(t.geometry().intersects(area), btn.text())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

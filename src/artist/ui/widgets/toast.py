@@ -71,10 +71,14 @@ class ToastManager:
     """
 
     MAX_VISIBLE = 3
-    TOP_OFFSET = 58     # tinggi header + jarak
 
     def __init__(self, parent_widget):
         self.parent = parent_widget
+        self.top_offset = 58     # tinggi header + jarak
+
+    def set_top_offset(self, value: int):
+        self.top_offset = value
+        self._reposition()
 
     def show(self, message, toast_type='info', duration_ms=3000):
         toast = Toast(message, toast_type, duration_ms, self.parent)
@@ -106,7 +110,7 @@ class ToastManager:
         margin = 20
         spacing = 8
 
-        y = self.TOP_OFFSET
+        y = self.top_offset
 
         for toast in reversed(self._active()):
             try:
