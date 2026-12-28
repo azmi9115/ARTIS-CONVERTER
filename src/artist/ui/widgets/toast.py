@@ -1,6 +1,6 @@
 """Toast notification widget."""
 from PyQt5.QtWidgets import QFrame, QLabel, QHBoxLayout, QWidget
-from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
+from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, pyqtSignal
 
 
 TOAST_ICONS = {
@@ -14,12 +14,17 @@ TOAST_ICONS = {
 class Toast(QFrame):
     """Single toast notification."""
 
+    closed = pyqtSignal()
+
     def __init__(self, message, toast_type='info', duration_ms=3000, parent=None):
         super().__init__(parent)
+        self.message = message
         self.setProperty('toast', True)
         self.setProperty('toastType', toast_type)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
+        # Klik diteruskan ke tombol di bawahnya
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
         self.style().unpolish(self)
         self.style().polish(self)
@@ -53,9 +58,20 @@ class Toast(QFrame):
         self._anim.finished.connect(self.close)
         self._anim.start()
 
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        self.hide()     # closeEvent datang sebelum widget disembunyikan
+        self.closed.emit()
+
 
 class ToastManager:
-    """Manager untuk menampilkan toast di pojok kanan bawah."""
+    """Manager untuk menampilkan toast di kanan atas, tepat di bawah header.
+
+    Bukan di kanan bawah karena tombol Convert ada di sana.
+    """
+
+    MAX_VISIBLE = 3
+    TOP_OFFSET = 58     # tinggi header + jarak
 
     def __init__(self, parent_widget):
         self.parent = parent_widget
@@ -64,10 +80,13 @@ class ToastManager:
         toast = Toast(message, toast_type, duration_ms, self.parent)
         toast.show()
         toast.raise_()
+        for old in self._active()[:-self.MAX_VISIBLE]:
+            old.close()
+        toast.closed.connect(self._reposition)
         self._reposition()
 
-    def _reposition(self):
-        """Atur posisi toast — stack dari bawah ke atas.
+    def _active(self):
+        """Toast yang masih tampil, dari yang terlama.
 
         Pakai findChildren untuk hindari dangling reference.
         """
@@ -79,24 +98,23 @@ class ToastManager:
                     active.append(child)
             except RuntimeError:
                 continue
+        return active
 
-        if not active:
-            return
-
+    def _reposition(self):
+        """Atur posisi toast — terbaru paling atas."""
         parent_rect = self.parent.rect()
         margin = 20
         spacing = 8
 
-        y = parent_rect.height() - margin
+        y = self.TOP_OFFSET
 
-        for toast in reversed(active):
+        for toast in reversed(self._active()):
             try:
                 toast.adjustSize()
                 w = toast.width()
                 h = toast.height()
                 x = parent_rect.width() - margin - w
-                y -= h
                 toast.move(x, y)
-                y -= spacing
+                y += h + spacing
             except RuntimeError:
                 continue

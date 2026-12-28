@@ -534,6 +534,53 @@ class TestConverterFlow(unittest.TestCase):
         # Ganti tema bukan perubahan data
         self.assertEqual(changes, [])
 
+    # ---- Bug 10 ----
+
+    def test_toasts_limited_and_never_block_buttons(self):
+        from PyQt5.QtCore import QPoint, QRect, Qt
+        from artist.ui.widgets.toast import Toast
+
+        self.win.resize(1024, 640)
+        self.win.show()
+        self._app.processEvents()
+        for i in range(8):
+            self.win.show_toast('error', "Pesan panjang nomor {} ".format(i) * 5)
+        self._app.processEvents()
+        toasts = [t for t in self.win.findChildren(Toast) if t.isVisible()]
+        self.assertEqual(len(toasts), 3)
+        self.assertTrue(any("nomor 7" in t.message for t in toasts))
+        self.assertFalse(any("nomor 0" in t.message for t in toasts))
+
+        # Convert (posisi scroll paling bawah) tidak tertutup sama sekali
+        btn = self.page.slice_config.convert_btn
+        scroll = self._scroll_of(btn)
+        bar = scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        self._app.processEvents()
+        area = QRect(btn.mapTo(self.win, QPoint(0, 0)), btn.size())
+        nav = self.win.settings_btn
+        header = QRect(nav.mapTo(self.win, QPoint(0, 0)), nav.size())
+        for t in toasts:
+            self.assertFalse(t.geometry().intersects(area))
+            self.assertFalse(t.geometry().intersects(header))
+            # Tombol lain di bawah toast tetap bisa diklik
+            self.assertTrue(t.testAttribute(Qt.WA_TransparentForMouseEvents))
+
+        # Saat satu toast tertutup, sisanya dirapatkan
+        top = min(t.y() for t in toasts)
+        max(toasts, key=lambda t: -t.y()).close()
+        self._app.processEvents()
+        left = [t for t in self.win.findChildren(Toast) if t.isVisible()]
+        self.assertEqual(len(left), 2)
+        self.assertEqual(min(t.y() for t in left), top)
+
+    @staticmethod
+    def _scroll_of(widget):
+        from PyQt5.QtWidgets import QScrollArea
+        while not isinstance(widget, QScrollArea):
+            widget = widget.parentWidget()
+        return widget
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
