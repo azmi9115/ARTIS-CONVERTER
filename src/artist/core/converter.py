@@ -23,6 +23,8 @@ from .time_utils import create_time_boundaries
 class ConvertResult:
     total_rows: int
     selected_rows: int
+    mismatched_rows: int = 0        # baris terpilih yang jumlah kolomnya beda dari header
+    first_mismatch_line: int = 0    # nomor baris di file (1-based), 0 = tidak ada
 
 
 @dataclass
@@ -51,6 +53,8 @@ class ConvertOutputResult:
     param_count: int
     data_rate: int
     elapsed_sec: float
+    mismatched_rows: int = 0
+    first_mismatch_line: int = 0
 
 
 def _normalize_irig_key(irig_time: str) -> str:
@@ -62,6 +66,56 @@ def _normalize_irig_key(irig_time: str) -> str:
     if len(frac) < 6:
         return irig_time + ('0' * (6 - len(frac)))
     return irig_time[:dot_pos + 7]
+
+
+class _ColumnChecker:
+    """Hitung baris data yang jumlah kolomnya tidak sama dengan header.
+
+    Baris '1|2|' pada header 3 kolom bermakna ganda: kurang satu kolom (jika
+    file memakai '|' penutup) atau nilai terakhir kosong (jika tidak). Baris
+    seperti itu dihitung terpisah dan diputuskan dari kebiasaan baris lain.
+    """
+
+    def __init__(self, header_line: str):
+        header_line = header_line.strip()
+        fields = header_line.split('|')[1:]
+        self._header_closed = header_line.endswith('|')
+        self._raw_count = len(fields)
+        while fields and not fields[-1].strip():
+            fields.pop()
+        self._count = len(fields)
+        self._closed_seen = False
+        self._open_seen = False
+        self._bad = [0, 0]          # [jumlah, nomor baris pertama]
+        self._ambiguous = [0, 0]
+
+    def check(self, data_string: str, line_no: int):
+        n = data_string.count('|') + 1
+        ends_empty = not data_string or data_string.endswith('|')
+        if ends_empty and n == self._count + 1:
+            self._closed_seen = True
+            return
+        if n == self._count:
+            if not ends_empty:
+                self._open_seen = True
+                return
+            bucket = self._ambiguous
+        elif (self._count < n <= self._raw_count
+                and not data_string.split('|', self._count)[-1].strip('| ')):
+            return      # kolom tak bernama di akhir header, isinya juga kosong
+        else:
+            bucket = self._bad
+        bucket[0] += 1
+        bucket[1] = bucket[1] or line_no
+
+    def result(self):
+        """Return (jumlah baris tidak cocok, nomor baris pertama)."""
+        closed = self._closed_seen or (self._header_closed and not self._open_seen)
+        found = [b for b in (self._bad, self._ambiguous if closed else None)
+                 if b and b[0]]
+        if not found:
+            return 0, 0
+        return sum(b[0] for b in found), min(b[1] for b in found)
 
 
 def stream_magali_data(
@@ -87,12 +141,14 @@ def stream_magali_data(
     last_progress_update = 0
 
     with open(magali_file, 'rb', buffering=1024 * 1024) as source:
-        # Skip 5 baris header
-        for _ in range(5):
+        # Skip 5 baris header (baris ke-4 = nama kolom)
+        for i in range(5):
             raw_line = source.readline()
             bytes_read += len(raw_line)
             if not raw_line:
                 return ConvertResult(0, 0)
+            if i == 3:
+                checker = _ColumnChecker(raw_line.decode('utf-8', errors='replace'))
 
         with open(output_temp, 'w', encoding='utf-8',
                   newline='\n', buffering=1024 * 1024) as destination:
@@ -132,6 +188,7 @@ def stream_magali_data(
                         break
 
                 data_string = line[sep_pos + 1:]
+                checker.check(data_string, total_rows + 5)
                 if data_string.endswith('|'):
                     data_string = data_string[:-1]
 
@@ -148,7 +205,7 @@ def stream_magali_data(
         if progress_callback:
             progress_callback(bytes_read, file_size)
 
-    return ConvertResult(total_rows, selected_rows)
+    return ConvertResult(total_rows, selected_rows, *checker.result())
 
 
 def _output_description(job: ConvertJob) -> Optional[str]:
@@ -349,6 +406,8 @@ def do_full_convert(
             param_count=len(mapped),
             data_rate=file_info.data_rate,
             elapsed_sec=elapsed,
+            mismatched_rows=convert_res.mismatched_rows,
+            first_mismatch_line=convert_res.first_mismatch_line,
         )
 
     finally:

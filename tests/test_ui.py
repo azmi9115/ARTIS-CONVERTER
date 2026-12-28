@@ -330,6 +330,28 @@ class TestConverterFlow(unittest.TestCase):
                          ['OK', 'WARNING: 0 baris'])
         self.assertEqual(len(self.outputs()), 1)
 
+    # ---- Bug 3 ----
+
+    def test_column_mismatch_warns_user(self):
+        path = self.write_magali(["09:00:0{}.000".format(i) for i in range(9)])
+        path.write_bytes(path.read_bytes().replace(
+            b"09:00:04.000|1.0|2.0|", b"09:00:04.000|2.0|"))
+        self.load_source(path)
+        self.convert()
+        self.assertEqual(self.toasts[-1][0], 'warning')
+        self.assertIn("1 baris", self.toasts[-1][1])
+        self.assertTrue(any(t == 'warning' and "baris ke-10" in x
+                            for t, x in self.events), self.events)
+        self.assertTrue(self.timelog()[0]['Status'].startswith("WARNING: 1 baris"))
+        self.assertEqual(len(self.outputs()), 1)
+
+        self.load_testlog(["09:00:01,09:00:02,Bersih", "09:00:03,09:00:05,Cacat"])
+        self.convert()
+        self.assertEqual(self.toasts[-1][0], 'warning')
+        self.assertIn("1 perlu dicek", self.toasts[-1][1])
+        self.assertEqual([r['Status'][:16] for r in self.timelog()][1:],
+                         ['OK', 'WARNING: 1 baris'])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

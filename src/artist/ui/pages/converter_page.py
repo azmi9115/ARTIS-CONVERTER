@@ -1032,6 +1032,19 @@ class ConverterPage(QWidget):
         return ("<b>0 baris data</b>{} · file tidak dibuat, "
                 "file lama (jika ada) tidak diubah".format(rng))
 
+    @staticmethod
+    def _timelog_status(result) -> str:
+        if result.mismatched_rows:
+            return 'WARNING: {} baris beda jumlah kolom (mulai baris {})'.format(
+                result.mismatched_rows, result.first_mismatch_line)
+        return 'OK'
+
+    @staticmethod
+    def _mismatch_message(result) -> str:
+        return ("<b>{} baris</b> jumlah kolomnya beda dari header, mulai baris ke-{} "
+                "file sumber · nilainya bisa masuk ke parameter yang salah".format(
+                    result.mismatched_rows, result.first_mismatch_line))
+
     def _on_convert_finished(self, result):
         """Single convert selesai."""
         self._set_convert_running(False)
@@ -1050,7 +1063,7 @@ class ConverterPage(QWidget):
 
         if job is not None:
             self._ensure_parlist_backup(result.output_path.parent)
-            self._append_timelog(job, result, 'OK')
+            self._append_timelog(job, result, self._timelog_status(result))
 
         # SIMPAN KE CACHE PREVIEW
         from ...core.file_cache import FileCache
@@ -1064,8 +1077,13 @@ class ConverterPage(QWidget):
                 result.elapsed_sec))
 
         # Toast dengan durasi
-        toast_msg = "Sukses 1 job → {:.2f}s".format(result.elapsed_sec)
-        self.toast.emit('success', toast_msg)
+        if result.mismatched_rows:
+            self.event_log.emit('warning', '⚠', self._mismatch_message(result))
+            self.toast.emit('warning',
+                "{} baris beda jumlah kolom — cek hasil".format(result.mismatched_rows))
+        else:
+            toast_msg = "Sukses 1 job → {:.2f}s".format(result.elapsed_sec)
+            self.toast.emit('success', toast_msg)
 
         win = self.window()
         if hasattr(win, 'set_progress'):
@@ -1107,7 +1125,7 @@ class ConverterPage(QWidget):
             return
 
         self._ensure_parlist_backup(result.output_path.parent)
-        self._append_timelog(job, result, 'OK')
+        self._append_timelog(job, result, self._timelog_status(result))
 
         # SIMPAN KE CACHE PREVIEW
         from ...core.file_cache import FileCache
@@ -1120,6 +1138,9 @@ class ConverterPage(QWidget):
                 result.output_path.name,
                 result.elapsed_sec,
                 result.selected_rows))
+        if result.mismatched_rows:
+            self.event_log.emit('warning', '⚠', "[{}/{}] {}".format(
+                idx + 1, total, self._mismatch_message(result)))
 
     def _on_batch_job_failed(self, idx, total, job, error):
         """Satu job batch gagal."""
@@ -1153,9 +1174,10 @@ class ConverterPage(QWidget):
         """Semua batch job selesai — dengan summary timing."""
         self._set_convert_running(False)
         n_empty = sum(1 for _, _, r in successes if r.selected_rows == 0)
-        n_ok = len(successes) - n_empty
+        n_check = sum(1 for _, _, r in successes if r.mismatched_rows)
+        n_ok = len(successes) - n_empty - n_check
         n_fail = len(failures)
-        n_total = n_ok + n_empty + n_fail
+        n_total = len(successes) + n_fail
 
         # Hitung statistik waktu
         if successes:
@@ -1179,24 +1201,26 @@ class ConverterPage(QWidget):
             "<b>Batch selesai</b> · {} jobs · "
             "{:.2f}s total".format(n_total, total_elapsed)
         )
-        if n_fail or n_empty:
+        if n_fail or n_empty or n_check:
             self.event_log.emit('warning', '⚠', summary)
         else:
             self.event_log.emit('success', '✓', summary)
 
         detail = (
-            "Sukses: <b>{}</b> · Kosong: <b>{}</b> · Gagal: <b>{}</b> · "
+            "Sukses: <b>{}</b> · Perlu dicek: <b>{}</b> · Kosong: <b>{}</b> · Gagal: <b>{}</b> · "
             "Avg: <b>{:.2f}s</b> · Min: {:.2f}s · Max: {:.2f}s".format(
-                n_ok, n_empty, n_fail, avg_sec, min_sec, max_sec)
+                n_ok, n_check, n_empty, n_fail, avg_sec, min_sec, max_sec)
         )
         self.event_log.emit('info', '·', detail)
 
         # Toast dengan info lengkap
-        if n_fail == 0 and n_empty == 0:
+        if n_fail == 0 and n_empty == 0 and n_check == 0:
             toast_msg = "Success {} Job(s) → {}".format(n_ok, total_str)
             toast_type = 'success'
         else:
             parts = ["{} sukses".format(n_ok)]
+            if n_check:
+                parts.append("{} perlu dicek".format(n_check))
             if n_empty:
                 parts.append("{} kosong".format(n_empty))
             if n_fail:

@@ -454,6 +454,53 @@ class TestConversionWarnings(unittest.TestCase):
             self._convert(td, "15:00:00", "15:01:00")
             self.assertEqual(list((td / "out").iterdir()), [])
 
+    def _mismatch(self, header, rows):
+        """Return (jumlah baris tidak cocok, nomor baris pertama, isi output)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mag = Path(tmp) / "m.txt"
+            out = Path(tmp) / "o.tmp"
+            mag.write_text("\n".join(["H1", "H2", "H3", header, "---"] + rows) + "\n",
+                           encoding='utf-8')
+            res = stream_magali_data(mag, None, None, out, full_time=True)
+            self.assertEqual(res.selected_rows, len(rows))  # tidak ada yang dibuang
+            return res.mismatched_rows, res.first_mismatch_line
+
+    def test_column_mismatch_counted(self):
+        T = "09:00:0{}.000|"
+        full = [T.format(i) + "1|2|3|" for i in range(3)]
+        # Kurang satu, lebih satu, dan tanpa nilai sama sekali
+        bad = [T.format(4) + "1|3|", T.format(5) + "1|2|3|4|", T.format(6)]
+        self.assertEqual(self._mismatch("TIME|A|B|C|", full + bad), (3, 9))
+        self.assertEqual(self._mismatch("TIME|A|B|C|", full), (0, 0))
+
+    def test_empty_last_value_is_not_mismatch(self):
+        T = "09:00:0{}.000|"
+        # Delimiter penutup + nilai terakhir kosong
+        self.assertEqual(self._mismatch(
+            "TIME|A|B|C|", [T.format(0) + "1|2|3|", T.format(1) + "1|2||"]), (0, 0))
+        # File tanpa delimiter penutup: '1|2|' berarti nilai terakhir kosong
+        self.assertEqual(self._mismatch(
+            "TIME|A|B|C", [T.format(0) + "1|2|", T.format(1) + "1|2|3"]), (0, 0))
+        # Header memakai penutup tetapi datanya tidak
+        self.assertEqual(self._mismatch(
+            "TIME|A|B|C|", [T.format(0) + "1|2|", T.format(1) + "1|2|3"]), (0, 0))
+        # Header tanpa penutup tetapi datanya memakai penutup -> '1|3|' kurang kolom
+        self.assertEqual(self._mismatch(
+            "TIME|A|B|C", [T.format(0) + "1|3|", T.format(1) + "1|2|3|"]), (1, 6))
+        # Kolom header tak bernama di akhir
+        self.assertEqual(self._mismatch(
+            "TIME|A|B||", [T.format(0) + "1|2||"]), (0, 0))
+
+    def test_mismatch_only_counts_selected_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            mag = _write_sample_magali(td / "OPS522_FN277_24092026_10.txt")
+            data = mag.read_bytes().replace(b"|10.00|20.00|30.00|", b"|10.00|30.00|")
+            mag.write_bytes(data)
+            res = self._convert(td)
+            self.assertEqual((res.mismatched_rows, res.first_mismatch_line), (1, 9))
+            self.assertEqual(self._convert(td, end="02:26:42").mismatched_rows, 0)
+
 
 class TestTestLogAndScannerAndUtils(unittest.TestCase):
 
