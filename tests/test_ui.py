@@ -582,9 +582,15 @@ class TestConverterFlow(unittest.TestCase):
         return widget
 
     def test_toasts_below_toolbar_on_other_pages(self):
-        from PyQt5.QtCore import QPoint, QRect
-        from PyQt5.QtWidgets import QPushButton
+        from PyQt5.QtCore import QPoint, QRect, Qt
+        from PyQt5.QtWidgets import QAbstractItemView, QPushButton
         from artist.ui.widgets.toast import Toast
+
+        def in_table(widget):
+            # Ikon edit/hapus per baris boleh tertutup sebentar; klik tetap tembus
+            while widget is not None and not isinstance(widget, QAbstractItemView):
+                widget = widget.parentWidget()
+            return widget is not None
 
         self.win.resize(1024, 640)
         self.win.show()
@@ -594,8 +600,10 @@ class TestConverterFlow(unittest.TestCase):
                 self.win.show_toast('success', "Toast {}".format(i))
             self._app.processEvents()
             toasts = [t for t in self.win.findChildren(Toast) if t.isVisible()]
+            for t in toasts:
+                self.assertTrue(t.testAttribute(Qt.WA_TransparentForMouseEvents))
             for btn in self.win.stack.currentWidget().findChildren(QPushButton):
-                if btn.isVisible():
+                if btn.isVisible() and not in_table(btn):
                     area = QRect(btn.mapTo(self.win, QPoint(0, 0)), btn.size())
                     for t in toasts:
                         self.assertFalse(t.geometry().intersects(area), btn.text())
