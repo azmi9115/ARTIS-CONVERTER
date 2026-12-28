@@ -401,14 +401,18 @@ class KeyValueEditor(QFrame):
         return result
 
     def refresh_theme(self):
-        """Update QListWidgetItem colors."""
+        """Update QTableWidgetItem colors."""
         from ..theme import C
         from PyQt5.QtGui import QColor, QBrush
 
-        for i in range(self.list.count()):
-            item = self.list.item(i)
-            if item:
-                item.setForeground(QBrush(QColor(C('text_1'))))
+        self.table.blockSignals(True)       # ganti warna bukan perubahan data
+        for row in range(self.table.rowCount()):
+            for col in range(self.table.columnCount()):
+                item = self.table.item(row, col)
+                if item:
+                    item.setForeground(QBrush(QColor(C('text_1'))))
+        self.table.blockSignals(False)
+        self.table.viewport().update()
 
 # ============================================================
 # LIST EDITOR (untuk aircraft list, dll)

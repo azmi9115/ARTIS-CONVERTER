@@ -517,6 +517,23 @@ class TestConverterFlow(unittest.TestCase):
         self.assertIn("baris #2", self.toasts[0][1])
         self.assertFalse((self.dir / "TIMELOG.csv").exists())
 
+    # ---- Bug 11 ----
+
+    def test_key_value_editor_refresh_theme(self):
+        from artist.ui.theme import C
+        from artist.ui.widgets.settings_widgets import KeyValueEditor
+
+        editor = KeyValueEditor()
+        editor.set_data({"PD1": "parameter1.art"})
+        changes = []
+        editor.changed.connect(lambda: changes.append(1))
+        editor.refresh_theme()
+        self.assertEqual(editor.get_data(), {"PD1": "parameter1.art"})
+        self.assertEqual(editor.table.item(0, 1).foreground().color().name(),
+                         C('text_1').lower())
+        # Ganti tema bukan perubahan data
+        self.assertEqual(changes, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
