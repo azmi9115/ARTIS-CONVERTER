@@ -495,6 +495,28 @@ class TestConverterFlow(unittest.TestCase):
         self.page._set_convert_running(False)
         self.assertNotIn("Cancel", btn.text())
 
+    # ---- Bug 8 ----
+
+    def test_slash_in_description_names_testlog_row(self):
+        self.load_source(self.write_magali(
+            ["09:00:0{}.000".format(i) for i in range(9)]))
+        rows = ["09:00:01,09:00:02,Aman", "09:00:03,09:00:04,Flap 5/10",
+                "09:00:05,09:00:06,A\\B"]
+        self.load_testlog(rows)
+        self.convert()
+        self.assertEqual(self.outputs(), [])
+        self.assertEqual([t for t, _ in self.toasts], ['error'])
+        self.assertIn("baris #2", self.toasts[0][1])
+        self.assertIn("Flap 5/10", self.toasts[0][1])
+        errors = [x for t, x in self.events if t == 'error']
+        self.assertTrue(any("baris #3" in x and "A\\B" in x for x in errors), errors)
+
+        # Jalur satu baris
+        self.page.testlog_config._selected = {1}
+        self.convert()
+        self.assertIn("baris #2", self.toasts[0][1])
+        self.assertFalse((self.dir / "TIMELOG.csv").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

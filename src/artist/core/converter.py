@@ -240,10 +240,10 @@ def _output_description(job: ConvertJob) -> Optional[str]:
     return "{}_{}".format(desc, job.name_suffix) if desc else job.name_suffix
 
 
-def compute_job_output_path(job: ConvertJob) -> Path:
-    """Hitung path output .0xl untuk satu ConvertJob tanpa menjalankan convert."""
+def compute_job_output_name(job: ConvertJob) -> str:
+    """Nama file output .0xl utuh, sebelum digabung ke folder output."""
     file_info = parse_magali_filename(Path(job.magali_path))
-    output_filename = create_output_filename(
+    return create_output_filename(
         parameter_type=job.aircraft,
         ops=file_info.ops,
         fn=file_info.fn,
@@ -252,7 +252,11 @@ def compute_job_output_path(job: ConvertJob) -> Path:
         description=_output_description(job),
         data_rate=file_info.data_rate,
     )
-    return Path(job.output_dir) / output_filename
+
+
+def compute_job_output_path(job: ConvertJob) -> Path:
+    """Hitung path output .0xl untuk satu ConvertJob tanpa menjalankan convert."""
+    return Path(job.output_dir) / compute_job_output_name(job)
 
 
 def assign_unique_output_names(jobs: List[ConvertJob]) -> int:

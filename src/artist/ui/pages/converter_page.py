@@ -9,7 +9,8 @@ from PyQt5.QtWidgets import (
 )
 
 from ...core.converter import (
-    ConvertJob, assign_unique_output_names, compute_job_output_path,
+    ConvertJob, assign_unique_output_names, compute_job_output_name,
+    compute_job_output_path,
 )
 from ...core.file_header import validate_output_filename
 from ...core.filename_parser import parse_magali_filename
@@ -764,22 +765,33 @@ class ConverterPage(QWidget):
         )
         return reply == QMessageBox.Yes
 
-    def _validate_jobs_filenames(self, jobs: List[ConvertJob]) -> bool:
-        """Validasi nama file output semua job agar tidak gagal karena karakter ilegal."""
-        for job in jobs:
+    def _validate_jobs_filenames(self, jobs: List[ConvertJob], rows=None) -> bool:
+        """Validasi nama file output semua job agar tidak gagal karena karakter ilegal.
+
+        rows: TestLogRow asal tiap job (jika ada), untuk disebut di pesan error.
+        """
+        errors = []
+        for i, job in enumerate(jobs):
             try:
-                out_path = compute_job_output_path(job)
-                ok, err = validate_output_filename(out_path.name)
-                if not ok:
-                    msg = 'Nama output invalid "{}": {}'.format(out_path.name, err)
-                    self.toast.emit('error', msg)
-                    self.event_log.emit('error', '❌', msg)
-                    return False
+                # Nama utuh, bukan Path.name: '/' di deskripsi akan memotong Path.name
+                name = compute_job_output_name(job)
+                ok, err = validate_output_filename(name)
             except Exception as e:
-                self.toast.emit('error', str(e))
-                self.event_log.emit('error', '❌', str(e))
-                return False
-        return True
+                ok, err, name = False, str(e), job.description
+            if ok:
+                continue
+            if rows:
+                errors.append('TestLog baris #{} "{}": {}'.format(
+                    rows[i].index + 1, rows[i].description, err))
+            else:
+                errors.append('Nama output invalid "{}": {}'.format(name, err))
+
+        for msg in errors:
+            self.event_log.emit('error', '❌', msg)
+        if errors:
+            more = " (+{} baris lain)".format(len(errors) - 1) if len(errors) > 1 else ""
+            self.toast.emit('error', errors[0] + more)
+        return not errors
 
     def _make_base_job(self) -> ConvertJob:
         """Buat ConvertJob dasar dari state + settings."""
@@ -820,7 +832,7 @@ class ConverterPage(QWidget):
             job.start_time = row.start
             job.end_time = row.end
             job.description = row.description
-        if not self._validate_jobs_filenames([job]):
+        if not self._validate_jobs_filenames([job], rows[:1]):
             return
         if not self._confirm_overwrite_jobs([job]):
             return
@@ -906,7 +918,7 @@ class ConverterPage(QWidget):
             )
             jobs.append(job)
 
-        if not self._validate_jobs_filenames(jobs):
+        if not self._validate_jobs_filenames(jobs, valid_rows):
             return
         n_renamed = assign_unique_output_names(jobs)
         if not self._confirm_overwrite_jobs(jobs):
