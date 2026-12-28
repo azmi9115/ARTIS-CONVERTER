@@ -580,6 +580,25 @@ class TestMidnight(unittest.TestCase):
         self.assertIn(True, [i.is_error for i in issues if i.row_index == 1])
 
 
+class TestNonUtf8Source(unittest.TestCase):
+    """Bug 9: analyzer & header reader setoleran converter."""
+
+    def test_latin1_byte_in_body(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            mag = _write_sample_magali(td / "OPS522_FN277_24092026_10.txt")
+            mag.write_bytes(mag.read_bytes().replace(b"|2.50|", b"|2.50\xb0|"))
+            self.assertEqual(read_magali_header(mag)[0], "TIME")
+            meta = analyze_magali_file(mag, use_cache=False)
+            self.assertEqual(meta['data_count'], 5)
+            art = _write_sample_art(td / "parameter1.art")
+            res = do_full_convert(ConvertJob(
+                magali_path=mag, output_dir=td, parameter_db=ParameterDB.from_file(art),
+                aircraft="PD1", start_time="", end_time="", description="F",
+                full_time=True))
+            self.assertEqual(res.selected_rows, 5)
+
+
 class TestTestLogAndScannerAndUtils(unittest.TestCase):
 
     def test_testlog_parser_and_manager(self):

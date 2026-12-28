@@ -54,7 +54,8 @@ def analyze_magali_file(
     last_time = ''
     day = 0
 
-    with open(magali_file, 'r', encoding='utf-8',
+    # errors='replace': satu byte non-UTF-8 tidak boleh menolak seluruh file
+    with open(magali_file, 'r', encoding='utf-8', errors='replace',
               buffering=1024 * 1024) as f:
         # Skip 5 header lines
         for _ in range(5):

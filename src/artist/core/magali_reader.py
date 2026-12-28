@@ -19,7 +19,8 @@ def read_magali_header(magali_file: Path) -> List[str]:
     """
     magali_file = Path(magali_file)
 
-    with open(magali_file, 'r', encoding='utf-8',
+    # Buffer baca bisa melewati header, jadi byte non-UTF-8 di badan file ikut ter-decode
+    with open(magali_file, 'r', encoding='utf-8', errors='replace',
               buffering=64 * 1024) as f:
         lines = []
         for _ in range(4):
