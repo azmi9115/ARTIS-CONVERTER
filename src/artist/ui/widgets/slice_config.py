@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, pyqtSignal
 
+from ...core.time_utils import timeline_seconds
 from .time_input import TimeInput
 
 
@@ -212,11 +213,14 @@ class SliceConfig(QFrame):
 
         errors = []
 
-        if start < first_hms:
+        def pos(t):
+            return timeline_seconds(t, first, last, src.crosses_midnight)
+
+        if pos(start) < pos(first):
             errors.append("Start < file start ({})".format(first_hms))
-        if end > last_hms:
+        if pos(end) > pos(last):
             errors.append("End > file end ({})".format(last_hms))
-        if start >= end:
+        if pos(start) >= pos(end):
             errors.append("Start harus < End")
 
         if errors:
@@ -226,7 +230,9 @@ class SliceConfig(QFrame):
             )
         else:
             self.validation_label.setText(
-                "✓ {} → {} (dari file)".format(first_hms, last_hms)
+                "✓ {} → {} (dari file{})".format(
+                    first_hms, last_hms,
+                    ", lewat tengah malam" if src.crosses_midnight else "")
             )
             self.validation_label.setStyleSheet(
                 "color: #10b981; font-size: 10px; background: transparent;"

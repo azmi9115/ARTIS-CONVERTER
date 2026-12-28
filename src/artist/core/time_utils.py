@@ -53,6 +53,61 @@ def create_time_boundaries(start_time: str, end_time: str):
     return start_key, end_key
 
 
+def track_midnight(day: int, prev_time: str, time_str: str) -> int:
+    """Hari ke-berapa baris ini (0 = hari awal file), dari loncatan jam antar baris.
+
+    Mundur >= 12 jam = ganti hari. Maju >= 12 jam membatalkannya, sehingga satu
+    baris jam yang rusak tidak dianggap melewati tengah malam.
+    """
+    try:
+        diff = int(time_str[:2]) - int(prev_time[:2])
+    except ValueError:
+        return day
+    if diff <= -12:
+        return day + 1
+    if diff >= 12 and day > 0:
+        return day - 1
+    return day
+
+
+def _to_seconds(time_str: str) -> int:
+    try:
+        h, m, s = map(int, time_str.split('.')[0].split(':'))
+    except ValueError:
+        return 0
+    return h * 3600 + m * 60 + s
+
+
+def timeline_seconds(time_str: str, first_time: str = '', last_time: str = '',
+                     crosses_midnight: bool = False) -> int:
+    """Posisi jam pada garis waktu file, dalam detik sejak 00:00 hari pertama.
+
+    Untuk file yang melewati tengah malam, jam yang lebih dekat ke awal file
+    masuk hari pertama dan sisanya hari kedua.
+    """
+    t = _to_seconds(time_str)
+    if crosses_midnight:
+        first, last = _to_seconds(first_time), _to_seconds(last_time)
+        if last < first and t < (first + last) / 2:
+            return t + 86400
+    return t
+
+
+def check_time_range(start: str, end: str, first_time: str = '',
+                     last_time: str = '', crosses_midnight: bool = False):
+    """Cek start lebih awal dari end pada garis waktu file. Return (ok, pesan)."""
+    span = (first_time, last_time, crosses_midnight)
+    if timeline_seconds(start, *span) < timeline_seconds(end, *span):
+        return True, ''
+    return False, "Start ({}) harus lebih awal dari End ({})".format(start, end)
+
+
+def looks_like_midnight_range(start: str, end: str) -> bool:
+    """True jika start > end masuk akal sebagai rentang lewat tengah malam (< 12 jam)."""
+    diff = _to_seconds(start) - _to_seconds(end)
+    return diff > 43200
+
+
 def validate_time_format(time_str: str) -> bool:
     """Cek apakah string dalam format HH:MM:SS yang valid."""
     try:

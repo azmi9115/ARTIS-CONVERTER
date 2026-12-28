@@ -411,6 +411,55 @@ class TestConverterFlow(unittest.TestCase):
         cm.radio_space.click()
         self.assertEqual(self.state.options.limitter, 'space')
 
+    # ---- Bug 6 ----
+
+    def test_midnight_manual_and_testlog(self):
+        self.load_source(self.write_magali(
+            ["23:55:00.000", "23:58:00.000", "00:00:00.000", "00:01:30.000",
+             "00:04:59.000"]))
+        label = self.page.slice_config.validation_label
+        self.assertEqual((self.state.manual_start, self.state.manual_end),
+                         ("23:55:01", "00:04:58"))
+        self.assertTrue(label.text().startswith("✓"), label.text())
+        self.convert()
+        self.assertEqual(self.toasts[-1][0], 'success', self.toasts)
+        self.assertEqual(self.timelog()[-1]['Status'], 'OK')
+
+        self.state.set_manual_start("00:03:00")
+        self.state.set_manual_end("00:01:00")
+        self.assertIn("Start harus < End", label.text())
+        self.convert()
+        self.assertEqual(self.toasts[-1][0], 'error')
+
+        self.state.set_manual_start("23:50:00")
+        self.state.set_manual_end("00:10:00")
+        self.assertIn("Start < file start", label.text())
+        self.assertIn("End > file end", label.text())
+
+        self.load_testlog(["23:57:00,00:00:30,Lintas", "00:01:00,00:02:00,Sesudah"])
+        self.convert()
+        self.assertIn("Success 2 Job(s)", self.toasts[-1][1])
+
+    def test_reversed_range_still_rejected_on_normal_file(self):
+        self.load_source(self.write_magali(["09:00:00.000", "09:10:00.000"]))
+        self.state.set_manual_start("23:55:00")
+        self.state.set_manual_end("00:04:00")
+        self.assertIn("Start harus < End",
+                      self.page.slice_config.validation_label.text())
+        self.convert()
+        self.assertEqual(self.toasts[-1][0], 'error')
+        self.assertEqual(self.outputs(), [])
+
+    def test_testlog_modal_accepts_midnight_row(self):
+        from artist.core.testlog_parser import TestLogRow
+        from artist.ui.widgets.testlog_row_modal import TestLogRowModal
+
+        modal = TestLogRowModal(row=TestLogRow(0, "23:58:00", "00:02:00", "Lintas"))
+        self.assertTrue(modal.save_btn.isEnabled())
+        self.assertIn("tengah malam", modal.time_warning.text())
+        modal = TestLogRowModal(row=TestLogRow(0, "09:10:00", "09:05:00", "Terbalik"))
+        self.assertFalse(modal.save_btn.isEnabled())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

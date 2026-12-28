@@ -14,7 +14,7 @@ from ...core.converter import (
 from ...core.file_header import validate_output_filename
 from ...core.filename_parser import parse_magali_filename
 from ...core.settings import SettingsManager
-from ...core.time_utils import adjust_time, validate_time_format
+from ...core.time_utils import adjust_time, check_time_range, validate_time_format
 from ...workers.analyze_worker import AnalyzeWorker
 from ..widgets.file_tree import FileTree
 from ..widgets.file_info import FileInfoPanel
@@ -454,6 +454,7 @@ class ConverterPage(QWidget):
             additional=info.additional,
             first_time=meta.get('first_time', ''),
             last_time=meta.get('last_time', ''),
+            crosses_midnight=meta.get('crosses_midnight', False),
         )
 
         self.state.set_source(source)
@@ -696,23 +697,18 @@ class ConverterPage(QWidget):
                 self._start_batch_convert_with_validation(rows)
 
     def _validate_time(self, start: str, end: str):
-        """Validasi time range (00:00:00-23:59:59 dan start < end)."""
+        """Validasi time range (00:00:00-23:59:59 dan start < end pada garis waktu file)."""
         if not start or not end:
             return False, "Start atau End kosong"
 
         if not validate_time_format(start) or not validate_time_format(end):
             return False, "Format harus HH:MM:SS (00:00:00–23:59:59)"
 
-        s_parts = start.split(':')
-        e_parts = end.split(':')
-        s_sec = int(s_parts[0]) * 3600 + int(s_parts[1]) * 60 + int(s_parts[2])
-        e_sec = int(e_parts[0]) * 3600 + int(e_parts[1]) * 60 + int(e_parts[2])
-
-        if s_sec >= e_sec:
-            return False, "Start ({}) harus lebih awal dari End ({})".format(
-                start, end)
-
-        return True, ''
+        src = self.state.source
+        if src is None:
+            return check_time_range(start, end)
+        return check_time_range(
+            start, end, src.first_time, src.last_time, src.crosses_midnight)
 
     def _resolve_output_dir(self, magali_path: Path) -> Path:
         """Tentukan folder output sesuai Settings (source vs custom)."""

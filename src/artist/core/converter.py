@@ -5,7 +5,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Callable, List, Optional
 
-from .exceptions import ConversionCancelled
+from .exceptions import ConversionCancelled, TimeRangeError
 from .file_header import create_file_header, create_output_filename
 from .filename_parser import parse_magali_filename
 from .formatter import (
@@ -16,7 +16,7 @@ from .formatter import (
 from .magali_reader import read_magali_header
 from .parameter_db import ParameterDB
 from .parameter_mapper import map_parameters
-from .time_utils import create_time_boundaries
+from .time_utils import create_time_boundaries, track_midnight
 
 
 @dataclass
@@ -134,11 +134,18 @@ def stream_magali_data(
 
     Reads source in binary mode so bytes_read matches file_size accurately
     even with CRLF line endings or multi-byte UTF-8 characters.
+
+    start_key > end_key berarti rentang melewati tengah malam; TimeRangeError
+    jika file sumbernya sendiri tidak melewati tengah malam.
     """
     total_rows = 0
     selected_rows = 0
     bytes_read = 0
     last_progress_update = 0
+    filtering = not full_time and start_key is not None and end_key is not None
+    wrapped = filtering and start_key > end_key
+    day = 0
+    prev_time = ''
 
     with open(magali_file, 'rb', buffering=1024 * 1024) as source:
         # Skip 5 baris header (baris ke-4 = nama kolom)
@@ -179,13 +186,24 @@ def stream_magali_data(
                 if len(irig_time) < 8:
                     continue
 
-                if not full_time and start_key is not None and end_key is not None:
+                if filtering:
                     # Normalize ke 6 digit desimal agar .000 / tanpa ms konsisten dengan .000000
                     irig_cmp = _normalize_irig_key(irig_time)
-                    if irig_cmp < start_key:
+                    if wrapped:
+                        if irig_time[:2] != prev_time[:2]:
+                            day = track_midnight(day, prev_time, irig_time)
+                        prev_time = irig_time
+                        if (day, irig_cmp) < (0, start_key):
+                            continue
+                        if (day, irig_cmp) >= (1, end_key):
+                            break
+                    elif irig_cmp < start_key:
                         continue
-                    if irig_cmp >= end_key:
-                        break
+                    elif irig_cmp >= end_key:
+                        if selected_rows:
+                            break
+                        # Rentangnya mungkin baru muncul setelah tengah malam
+                        continue
 
                 data_string = line[sep_pos + 1:]
                 checker.check(data_string, total_rows + 5)
@@ -204,6 +222,11 @@ def stream_magali_data(
 
         if progress_callback:
             progress_callback(bytes_read, file_size)
+
+    if wrapped and day == 0:
+        raise TimeRangeError(
+            "Start ({}) harus lebih awal dari End: file sumber tidak melewati "
+            "tengah malam".format(start_key[:8]))
 
     return ConvertResult(total_rows, selected_rows, *checker.result())
 

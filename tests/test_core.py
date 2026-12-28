@@ -51,6 +51,7 @@ from artist.core.testlog_manager import TestLogManager
 from artist.core.testlog_parser import parse_testlog_csv
 from artist.core.time_utils import (
     adjust_time,
+    check_time_range,
     create_time_boundaries,
     validate_time_format,
 )
@@ -500,6 +501,83 @@ class TestConversionWarnings(unittest.TestCase):
             res = self._convert(td)
             self.assertEqual((res.mismatched_rows, res.first_mismatch_line), (1, 9))
             self.assertEqual(self._convert(td, end="02:26:42").mismatched_rows, 0)
+
+
+class TestMidnight(unittest.TestCase):
+    """Bug 6: data yang melewati tengah malam."""
+
+    CROSSING = ["23:55:00.000", "23:58:00.000", "23:59:59.500", "00:00:00.000",
+                "00:01:30.000", "00:04:00.500", "00:04:59.000"]
+    NORMAL = ["09:00:00.000", "09:05:00.000", "09:10:00.000"]
+
+    def _setup(self, td, times):
+        art = _write_sample_art(td / "parameter1.art")
+        mag = td / "OPS522_FN277_24092026_10.txt"
+        mag.write_text("H1\nH2\nH3\nTIME|13010|\n---\n" + "".join(
+            "{}|1.0|\n".format(t) for t in times), encoding='utf-8')
+        return mag, ParameterDB.from_file(art)
+
+    def _times(self, times, start, end):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            mag, db = self._setup(td, times)
+            res = do_full_convert(ConvertJob(
+                magali_path=mag, output_dir=td, parameter_db=db, aircraft="PD1",
+                start_time=start, end_time=end, description="M"))
+            if not res.selected_rows:
+                return []
+            lines = res.output_path.read_text(encoding='utf-8').splitlines()[9:]
+            return [ln[1:13].replace(' ', ':') for ln in lines]
+
+    def test_convert_ranges(self):
+        c = self.CROSSING
+        self.assertEqual(self._times(c, "23:55:00", "00:04:00"), c[:6])
+        self.assertEqual(self._times(c, "23:58:00", "00:00:00"), c[1:4])
+        self.assertEqual(self._times(c, "00:01:00", "00:02:00"), c[4:5])
+        self.assertEqual(self._times(c, "23:57:00", "23:59:59"), c[1:3])
+        self.assertEqual(self._times(self.NORMAL, "09:01:00", "09:06:00"),
+                         self.NORMAL[1:2])
+
+    def test_reversed_range_rejected_on_normal_file(self):
+        with self.assertRaises(TimeRangeError):
+            self._times(self.NORMAL, "09:06:00", "09:01:00")
+        # Satu baris jam rusak di tengah file bukan pergantian hari
+        glitch = ["14:00:00.000", "00:00:00.000", "14:00:01.000", "14:10:00.000"]
+        with self.assertRaises(TimeRangeError):
+            self._times(glitch, "14:05:00", "14:01:00")
+
+    def test_analyzer_detects_crossing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for times, expected in (
+                    (self.CROSSING, True), (self.NORMAL, False),
+                    (["14:00:00.000", "00:00:00.000", "14:00:01.000"], False),
+                    (["09:00:00.000", "22:00:00.000"], False)):
+                mag, _ = self._setup(Path(tmp), times)
+                meta = analyze_magali_file(mag, use_cache=False)
+                self.assertIs(meta['crosses_midnight'], expected, times)
+
+    def test_check_time_range(self):
+        cross = ("23:55:00.000", "00:04:59.000", True)
+        normal = ("09:00:00.000", "09:10:00.000", False)
+        ok = lambda s, e, f: check_time_range(s, e, *f)[0]
+        self.assertTrue(ok("23:55:00", "00:04:00", cross))
+        self.assertTrue(ok("23:50:00", "00:10:00", cross))
+        self.assertTrue(ok("00:01:00", "00:02:00", cross))
+        self.assertTrue(ok("23:56:00", "23:57:00", cross))
+        self.assertFalse(ok("00:02:00", "00:01:00", cross))
+        self.assertFalse(ok("00:02:00", "23:57:00", cross))
+        self.assertFalse(ok("23:57:00", "23:57:00", cross))
+        self.assertFalse(ok("23:55:00", "00:04:00", normal))
+        self.assertFalse(ok("09:06:00", "09:01:00", normal))
+        self.assertTrue(ok("09:01:00", "09:06:00", normal))
+
+    def test_testlog_editor_validation(self):
+        mgr = TestLogManager()
+        mgr.add("23:58:00", "00:02:00", "Lewat tengah malam")
+        mgr.add("09:10:00", "09:05:00", "Terbalik")
+        issues = mgr.validate_all()
+        self.assertEqual([i.is_error for i in issues if i.row_index == 0], [False])
+        self.assertIn(True, [i.is_error for i in issues if i.row_index == 1])
 
 
 class TestTestLogAndScannerAndUtils(unittest.TestCase):

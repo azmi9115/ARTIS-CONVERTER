@@ -22,6 +22,7 @@ class SourceFile:
     additional: Optional[str] = None
     first_time: str = ''
     last_time: str = ''
+    crosses_midnight: bool = False
 
 
 @dataclass

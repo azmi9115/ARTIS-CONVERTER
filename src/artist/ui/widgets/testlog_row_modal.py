@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QTimer
 
+from ...core.time_utils import looks_like_midnight_range
 from .time_input import TimeInput
 from ..theme import C
 
@@ -161,6 +162,7 @@ class TestLogRowModal(QDialog):
 
     def _validate(self) -> bool:
         errors = []
+        note = ''
 
         start_complete = self.start_input.is_complete()
         end_complete = self.end_input.is_complete()
@@ -176,7 +178,9 @@ class TestLogRowModal(QDialog):
         if start_complete and end_complete:
             start = self.start_input.get_value()
             end = self.end_input.get_value()
-            if start >= end:
+            if looks_like_midnight_range(start, end):
+                note = "Rentang melewati tengah malam ({} → {})".format(start, end)
+            elif start >= end:
                 errors.append(
                     "Start ({}) harus < End ({})".format(start, end))
 
@@ -188,7 +192,8 @@ class TestLogRowModal(QDialog):
             self.save_btn.setEnabled(False)
             return False
 
-        self.time_warning.hide()
+        self.time_warning.setText("ⓘ " + note if note else "")
+        self.time_warning.setVisible(bool(note))
         self.save_btn.setEnabled(True)
         return True
 

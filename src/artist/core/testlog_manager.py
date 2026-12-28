@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import List, Optional, Dict, Tuple
 
 from .testlog_parser import TestLogRow, parse_testlog_csv, _is_valid_time
+from .time_utils import looks_like_midnight_range
 
 
 @dataclass
@@ -182,7 +183,7 @@ class TestLogManager:
 
         Cek:
         1. Format time valid (HH:MM:SS)
-        2. start < end
+        2. start < end (warning jika tampak melewati tengah malam)
         3. Overlap dengan row sebelumnya (setelah sort by start)
 
         Returns:
@@ -205,7 +206,13 @@ class TestLogManager:
 
             # start < end
             if _is_valid_time(row.start) and _is_valid_time(row.end):
-                if row.start >= row.end:
+                if looks_like_midnight_range(row.start, row.end):
+                    issues.append(ValidationIssue(
+                        row_index=i, severity='warning',
+                        message="Melewati tengah malam ({} → {})".format(
+                            row.start, row.end),
+                    ))
+                elif row.start >= row.end:
                     issues.append(ValidationIssue(
                         row_index=i, severity='error',
                         message="Start ({}) >= End ({})".format(
