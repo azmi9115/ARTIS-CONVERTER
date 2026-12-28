@@ -1,0 +1,493 @@
+"""Unit tests komprehensif untuk seluruh core modules ARTISt Converter."""
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+# Tambahkan src ke path untuk testing
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
+
+from artist.core.converter import (
+    ConvertJob,
+    compute_job_output_path,
+    do_full_convert,
+    stream_magali_data,
+)
+from artist.core.exceptions import (
+    ConversionCancelled,
+    FilenameParseError,
+    InvalidMagaliFileError,
+    ParameterNotFoundError,
+    TimeRangeError,
+)
+from artist.core.file_analyzer import analyze_magali_file
+from artist.core.file_header import (
+    create_file_header,
+    create_output_filename,
+    validate_output_filename,
+)
+from artist.core.filename_parser import (
+    get_parameter_category,
+    parse_magali_filename,
+)
+from artist.core.formatter import (
+    format_data_row,
+    format_flutter_header,
+    format_irig_time,
+    format_numeric_value,
+    format_parameter_header,
+)
+from artist.core.magali_reader import read_magali_header
+from artist.core.parameter_db import ParameterDB
+from artist.core.parameter_manager import Parameter as MgrParameter
+from artist.core.parameter_manager import ParameterManager
+from artist.core.parameter_mapper import map_parameters
+from artist.core.parlist_backup import backup_parlist
+from artist.core.scanner import scan_root_directory
+from artist.core.settings import SettingsManager
+from artist.core.testlog_manager import TestLogManager
+from artist.core.testlog_parser import parse_testlog_csv
+from artist.core.time_utils import (
+    adjust_time,
+    create_time_boundaries,
+    validate_time_format,
+)
+from artist.core.timelog_writer import append_timelog_entry
+
+
+def _write_sample_art(path: Path) -> Path:
+    path.write_text(
+        "13010,DALH,13010,DEG\n"
+        "13010,DUPLICATE_IGNORED,99999,RAD\n"
+        "13020,DARH,13020,DEG\n"
+        "14480,AYP,14480,G\n",
+        encoding='utf-8',
+    )
+    return path
+
+
+def _write_sample_magali(path: Path) -> Path:
+    lines = [
+        "MAGALI EXPORT HEADER 1",
+        "MAGALI EXPORT HEADER 2",
+        "MAGALI EXPORT HEADER 3",
+        "TIME|13010|13020|14480|",
+        "---",
+        "02:26:41.500|-1.25|2.50|0.100|",
+        "02:26:42|-5.3012|1.5345|-0.000|",
+        "02:26:42.500|123456.789|-98765.4321|0.001|",
+        "02:26:43.250|10.00|20.00|30.00|",
+        "02:26:44.000|99.00|88.00|77.00|",
+    ]
+    path.write_bytes(("\r\n".join(lines) + "\r\n").encode('utf-8'))
+    return path
+
+
+class TestFilenameParser(unittest.TestCase):
+
+    def test_simple_format(self):
+        info = parse_magali_filename("OPS522_FN277_24092026_10.txt")
+        self.assertEqual(info.ops, "522")
+        self.assertEqual(info.fn, "277")
+        self.assertEqual(info.date_of_operation, "24-09-2026")
+        self.assertIsNone(info.additional)
+        self.assertEqual(info.data_rate, 10)
+
+    def test_with_additional(self):
+        info = parse_magali_filename("OPS522_FN277_24092026_Merge_10.txt")
+        self.assertEqual(info.additional, "Merge")
+        self.assertEqual(info.data_rate, 10)
+
+    def test_rate_128(self):
+        info = parse_magali_filename("OPS520_FN275_15092026_128.txt")
+        self.assertEqual(info.data_rate, 128)
+
+    def test_invalid_format(self):
+        with self.assertRaises(FilenameParseError):
+            parse_magali_filename("invalid_file.txt")
+
+    def test_parameter_category(self):
+        self.assertEqual(get_parameter_category("parameter1.art"), "PD1")
+        self.assertEqual(get_parameter_category("parameter2.art"), "PD2")
+
+
+class TestTimeUtils(unittest.TestCase):
+
+    def test_create_boundaries(self):
+        start, end = create_time_boundaries("02:26:42", "02:31:15")
+        self.assertEqual(start, "02:26:42.000000")
+        self.assertEqual(end, "02:31:16.000000")
+
+    def test_invalid_time(self):
+        with self.assertRaises(TimeRangeError):
+            create_time_boundaries("invalid", "02:31:15")
+        with self.assertRaises(TimeRangeError):
+            create_time_boundaries("25:00:00", "25:10:00")
+        with self.assertRaises(TimeRangeError):
+            create_time_boundaries("02:60:00", "02:61:00")
+
+    def test_validate_time_format(self):
+        self.assertTrue(validate_time_format("02:26:42"))
+        self.assertFalse(validate_time_format("02:26"))
+        self.assertFalse(validate_time_format("25:00:00"))
+        self.assertFalse(validate_time_format("12:60:00"))
+
+    def test_adjust_time(self):
+        self.assertEqual(adjust_time("02:26:42.500", 1), "02:26:43")
+        self.assertEqual(adjust_time("02:26:42.500", -1), "02:26:41")
+
+
+class TestFormatter(unittest.TestCase):
+
+    def test_format_irig_time(self):
+        self.assertEqual(format_irig_time("02:26:42.031"), "02 26 42.031")
+        self.assertEqual(format_irig_time("02:26:42.0312"), "02 26 42.031")
+        self.assertEqual(
+            format_irig_time("02:26:42.031", limitter='colon'),
+            "02:26:42.031",
+        )
+
+    def test_format_numeric_negative_zero(self):
+        self.assertEqual(format_numeric_value("-0.00"), "0.00")
+        self.assertEqual(format_numeric_value("0.00"), "0.00")
+        self.assertEqual(format_numeric_value("-1.23"), "-1.23")
+        self.assertEqual(
+            format_numeric_value("-0.000", preserve_decimals=True), "0.000"
+        )
+        self.assertEqual(
+            format_numeric_value("1.2345", preserve_decimals=True), "1.2345"
+        )
+
+    def test_format_data_row_standard_and_long_values(self):
+        result = format_data_row("02:26:42.031", ["-5.30", "1.53", "-0.00"])
+        self.assertIn("02 26 42.031", result)
+        self.assertIn("-5.30", result)
+        self.assertNotIn("-0.00", result)
+
+        # Flutter mode dengan angka panjang: tidak boleh terpotong atau menempel
+        long_row = format_data_row(
+            "02:26:42.500",
+            ["123456.789", "-98765.4321", "0.001"],
+            limitter='colon',
+            flutter_format=True,
+        )
+        self.assertIn("02:26:42.500", long_row)
+        self.assertIn("123456.789", long_row)
+        self.assertIn("-98765.4321", long_row)
+        # Pastikan tidak menempel (ada spasi di antara 123456.789 dan -98765.4321)
+        self.assertIn("123456.789 -98765.4321", long_row)
+
+
+class TestFileHeader(unittest.TestCase):
+
+    def test_output_filename(self):
+        name = create_output_filename(
+            parameter_type="PD1",
+            ops="522",
+            fn="277",
+            date_of_operation="24-09-2026",
+            additional="Merge",
+            description="Flight Control Sweep",
+            data_rate=10,
+        )
+        self.assertEqual(
+            name,
+            "PD1_OPS522_FN277_24092026_Merge_Flight Control Sweep_10.0xl",
+        )
+
+    def test_output_filename_no_description(self):
+        name = create_output_filename(
+            parameter_type="PD1",
+            ops="522",
+            fn="277",
+            date_of_operation="24-09-2026",
+            additional=None,
+            description=None,
+            data_rate=128,
+        )
+        self.assertEqual(name, "PD1_OPS522_FN277_24092026_128.0xl")
+
+    def test_validate_output_filename(self):
+        ok, err = validate_output_filename("PD1_OPS522_FN277_24092026_10.0xl")
+        self.assertTrue(ok)
+        self.assertEqual(err, "")
+        ok2, err2 = validate_output_filename("PD1_bad:name.0xl")
+        self.assertFalse(ok2)
+        self.assertIn(":", err2)
+
+
+class TestMagaliReaderAndParameters(unittest.TestCase):
+
+    def test_read_header_and_map(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            art = _write_sample_art(td_path / "parameter1.art")
+            mag = _write_sample_magali(td_path / "OPS522_FN277_24092026_10.txt")
+
+            cols = read_magali_header(mag)
+            self.assertEqual(cols, ["TIME", "13010", "13020", "14480"])
+
+            db = ParameterDB.from_file(art)
+            self.assertEqual(len(db), 3)
+            # Duplikat ID -> record pertama menang
+            self.assertEqual(db.must_get("13010").symbol, "DALH")
+
+            mapped = map_parameters(cols, db)
+            self.assertEqual([p.symbol for p in mapped], ["DALH", "DARH", "AYP"])
+
+            with self.assertRaises(ParameterNotFoundError):
+                map_parameters(["TIME", "UNKNOWN"], db)
+
+    def test_invalid_magali_header(self):
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "bad.txt"
+            bad.write_text("L1\nL2\nL3\nNOT_TIME|13010|\n", encoding='utf-8')
+            with self.assertRaises(InvalidMagaliFileError):
+                read_magali_header(bad)
+
+    def test_parameter_manager_crud(self):
+        with tempfile.TemporaryDirectory() as td:
+            art = _write_sample_art(Path(td) / "p.art")
+            mgr = ParameterManager()
+            mgr.load(art)
+            self.assertEqual(mgr.count, 4)
+            self.assertEqual(mgr.get_duplicate_map(), {"13010": 2})
+
+            mgr.add(MgrParameter("15000", "TAS", "15000", "KTS"))
+            self.assertTrue(mgr.dirty)
+            self.assertEqual(mgr.count, 5)
+            mgr.save()
+            self.assertFalse(mgr.dirty)
+
+            mgr2 = ParameterManager()
+            mgr2.load(art)
+            self.assertEqual(mgr2.count, 5)
+
+
+class TestConverterPipeline(unittest.TestCase):
+
+    def test_full_convert_normal_and_no_ms_start(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            art = _write_sample_art(td_path / "parameter1.art")
+            mag = _write_sample_magali(td_path / "OPS522_FN277_24092026_10.txt")
+            out_dir = td_path / "out"
+            db = ParameterDB.from_file(art)
+
+            progress_events = []
+            job = ConvertJob(
+                magali_path=mag,
+                output_dir=out_dir,
+                parameter_db=db,
+                aircraft="PD1",
+                start_time="02:26:42",
+                end_time="02:26:43",
+                description="Sweep Test",
+                limitter="space",
+                flutter_format=False,
+                full_time=False,
+            )
+
+            expected_out = compute_job_output_path(job)
+            res = do_full_convert(
+                job,
+                progress_cb=lambda b, t: progress_events.append((b, t)),
+            )
+            self.assertEqual(res.output_path, expected_out)
+            self.assertTrue(res.output_path.exists())
+            # Baris 02:26:42 (tanpa ms), 02:26:42.500, 02:26:43.250 harus masuk (3 baris)
+            self.assertEqual(res.selected_rows, 3)
+            self.assertEqual(res.param_count, 3)
+            # Progress terakhir harus <= file_size dan akurat
+            self.assertTrue(len(progress_events) >= 1)
+            self.assertEqual(progress_events[-1][1], mag.stat().st_size)
+
+            content = res.output_path.read_text(encoding='utf-8')
+            self.assertIn("File Name", content)
+            self.assertIn("Number Of Data      : 3", content)
+            self.assertIn("02 26 42.000", content)
+            # 02:26:44.000 adalah tepat end+1s -> harus TIDAK masuk
+            self.assertNotIn("02 26 44.000", content)
+
+    def test_exact_start_3_decimal_included(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            art = _write_sample_art(td_path / "parameter1.art")
+            mag = td_path / "OPS522_FN277_24092026_10.txt"
+            mag.write_text(
+                "H1\nH2\nH3\nTIME|13010|\n---\n"
+                "02:26:41.900|1.0|\n"
+                "02:26:42.000|2.0|\n"
+                "02:26:42.900|3.0|\n"
+                "02:26:43.000|4.0|\n",
+                encoding='utf-8',
+            )
+            db = ParameterDB.from_file(art)
+            job = ConvertJob(
+                magali_path=mag,
+                output_dir=td_path,
+                parameter_db=db,
+                aircraft="PD1",
+                start_time="02:26:42",
+                end_time="02:26:42",
+                description="OneSec",
+            )
+            res = do_full_convert(job)
+            # Harus mencakup 02:26:42.000 dan 02:26:42.900 (2 baris), exclude 02:26:43.000
+            self.assertEqual(res.selected_rows, 2)
+            text = res.output_path.read_text(encoding='utf-8')
+            self.assertIn("02 26 42.000", text)
+            self.assertIn("02 26 42.900", text)
+            self.assertNotIn("02 26 43.000", text)
+
+    def test_full_convert_flutter_and_full_time(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            art = _write_sample_art(td_path / "parameter1.art")
+            mag = _write_sample_magali(td_path / "OPS522_FN277_24092026_128.txt")
+            db = ParameterDB.from_file(art)
+
+            job = ConvertJob(
+                magali_path=mag,
+                output_dir=td_path,
+                parameter_db=db,
+                aircraft="PD1",
+                start_time="02:26:42",  # harus diabaikan saat full_time=True
+                end_time="02:26:42",
+                description="Fulltime",
+                limitter="colon",
+                flutter_format=True,
+                full_time=True,
+            )
+            res = do_full_convert(job)
+            # Semua 5 baris data di file harus ikut terkonversi!
+            self.assertEqual(res.selected_rows, 5)
+            lines = res.output_path.read_text(encoding='utf-8').splitlines()
+            self.assertTrue(lines[0].startswith(" HH_MM_S_MSEC"))
+            self.assertIn("02:26:41.500", "\n".join(lines))
+            self.assertIn("02:26:44.000", "\n".join(lines))
+            self.assertIn("123456.789 -98765.4321", "\n".join(lines))
+
+    def test_stream_cancel(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            mag = td_path / "OPS522_FN277_24092026_10.txt"
+            header = ["H1", "H2", "H3", "TIME|13010|", "---"]
+            rows = ["02:26:42.000|1.00|" for _ in range(10005)]
+            mag.write_text("\n".join(header + rows) + "\n", encoding='utf-8')
+            tmp_out = td_path / "out.tmp"
+
+            with self.assertRaises(ConversionCancelled):
+                stream_magali_data(
+                    magali_file=mag,
+                    start_key="00:00:00.000000",
+                    end_key="23:59:59.000000",
+                    output_temp=tmp_out,
+                    cancel_check=lambda: True,
+                )
+
+
+class TestTestLogAndScannerAndUtils(unittest.TestCase):
+
+    def test_testlog_parser_and_manager(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            csv1 = td_path / "tl1.csv"
+            csv1.write_text(
+                "No,Start Time,End Time,Description\n"
+                "1,03:10:00,03:15:00,Second Event\n"
+                "2,99:99:99,99:99:99,Invalid Time Must Be Skipped\n",
+                encoding='utf-8',
+            )
+            csv2 = td_path / "tl2.csv"
+            csv2.write_text(
+                "03:05:00,03:08:00,First Event\n",
+                encoding='utf-8',
+            )
+
+            rows1 = parse_testlog_csv(csv1)
+            self.assertEqual(len(rows1), 1)
+            self.assertEqual(rows1[0].description, "Second Event")
+
+            mgr = TestLogManager()
+            mgr.load(csv1)
+            merged_n = mgr.merge_with(csv2)
+            self.assertEqual(merged_n, 1)
+            # merge_with harus sudah auto-sort by start time
+            self.assertEqual(mgr.rows[0].start, "03:05:00")
+            self.assertEqual(mgr.rows[1].start, "03:10:00")
+            self.assertEqual(mgr.validate_all(), [])
+
+    def test_scanner_and_analyzer(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            op = root / "OPS522_FN277_24092026"
+            (op / "04 TestLog").mkdir(parents=True)
+            fp = op / "05 Export Data" / "01 Flight Physic"
+            fp.mkdir(parents=True)
+            (op / "05 Export Data" / "00 Export Parameter List").mkdir(parents=True)
+
+            mag = _write_sample_magali(fp / "OPS522_FN277_24092026_10.txt")
+
+            ops = scan_root_directory(root)
+            self.assertEqual(len(ops), 1)
+            self.assertEqual(len(ops[0].focus_folders), 1)
+            self.assertEqual(ops[0].focus_folders[0].name, "01 Flight Physic")
+
+            meta = analyze_magali_file(mag, use_cache=False)
+            self.assertEqual(meta['param_count'], 3)
+            self.assertEqual(meta['data_count'], 5)
+            self.assertEqual(meta['first_time'], "02:26:41.500")
+            self.assertEqual(meta['last_time'], "02:26:44.000")
+
+    def test_timelog_csv_and_txt(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            p_csv = append_timelog_entry(
+                out, "02:00:00", "02:05:00", "Desc", "out.0xl", 10, "PD1", 1.25, "OK", "csv"
+            )
+            self.assertTrue(p_csv.exists())
+            self.assertIn("Start Time", p_csv.read_text(encoding='utf-8'))
+
+            p_txt = append_timelog_entry(
+                out, "02:00:00", "02:05:00", "Desc", "out.0xl", 10, "PD1", 1.25, "OK", "txt"
+            )
+            self.assertTrue(p_txt.exists())
+            self.assertEqual(p_txt.name, "TIMELOG.txt")
+            self.assertIn("Start Time\tEnd Time", p_txt.read_text(encoding='utf-8'))
+
+    def test_parlist_backup_modes(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            art = _write_sample_art(td_path / "parameter1.art")
+            out = td_path / "out"
+
+            self.assertIsNone(backup_parlist(art, out, mode='never'))
+
+            b1 = backup_parlist(art, out, mode='per_session')
+            self.assertIsNotNone(b1)
+            self.assertTrue(b1.exists())
+
+            b2 = backup_parlist(art, out, mode='per_convert')
+            b3 = backup_parlist(art, out, mode='per_convert')
+            self.assertIsNotNone(b2)
+            self.assertIsNotNone(b3)
+            self.assertNotEqual(b2, b3)
+
+    def test_settings_migration_v1_to_v2(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "settings.json"
+            cfg_path.write_text(
+                '{"last_root_folder": "D:/Data", "last_testlog_folder": "D:/TL"}',
+                encoding='utf-8',
+            )
+            mgr = SettingsManager(path=cfg_path)
+            self.assertEqual(mgr.get('version'), 2)
+            self.assertEqual(mgr.get('folders.last_root_folder'), "D:/Data")
+            self.assertEqual(mgr.get('folders.last_testlog_root'), "D:/TL")
+            self.assertEqual(mgr.get('ui.theme'), "dark")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

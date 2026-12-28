@@ -1,0 +1,7 @@
+TIME,hh mm ss.mmm,IRIG TIME,
+GPSSecondsToday,hh mm ss.mmm, GPS-TIME,
+IRIG TIME,hh mm ss.mmm, IRIG-TIME,
+TickCount,TC,000001,na
+EventID,EMCA,143300,Count
+NP RH (EU),NP-RH,EU,%
+NP RH,NP-RH,RAW,Hz

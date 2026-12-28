@@ -1,0 +1,49 @@
+TIME,hh mm ss.mmm,IRIG TIME,
+GPSSecondsToday,hh mm ss.mmm, GPS-TIME,
+TickCount,TC,000001,na
+EventID,EMCA,143300,Count
+CoarseMarker,CM,000002,na
+Pitch (deg),THETHA,145501,DEG
+Roll (deg),PHI,145502,DEG
+Heading (deg),HDG,145503,DEG
+PitchRate (deg/s),Q,145504,DEG/S
+RollRate (deg/s),P,145505,DEG/S
+YawRate (deg/s),R,145506,DEG/S
+AccelX (m/s^2),AXCG,115501,M/S^2
+AccelY (m/s^2),AYCG,115502,M/S^2
+AccelZ (m/s^2),AZCG,115503,M/S^2
+GForce,GF,115504,G
+Longitude (deg),LON,245501,DEG
+Latitude (deg),LAT,245502,DEG
+GPSAltitude (ft),HGPS,245503,FT
+VelocityEast (m/s),VE,245504,M/S
+VelocityNorth (m/s),VN,245505,M/S
+VelocityDown (m/s),VD,245506,M/S
+GroundSpeed (kt),VG,245507,KNOT
+GroundTrack (deg),PSI,245508,DEG
+FlightPathAngle (deg),GAMMA,245509,DEG
+IAS (kt),VI1ADC,135501,KNOT
+Altitude (ft),HP1ADC,135502,FT
+VSI (fpm),HDOTADC,135503,FT/MIN
+CycLat,CLAT,214401,%
+CycLon,CLON,214402,%
+Pedal,DP,214601,%
+Collective,COL,214403,%
+Analog 4,ANL4,000003,na
+Analog 5,ANL5,000004,na
+Analog 6,ANL6,000005,na
+Analog 7,ANL7,000006,na
+Analog 8,ANL8,000007,na
+Analog 9,ANL9,000008,na
+Analog 10,ANL10,000009,na
+Analog 11,ANL11,000010,na
+Analog 12,ANL12,000011,na
+Analog 13,ANL13,000012,na
+Analog 14,ANL14,000013,na
+Analog 15,ANL15,000014,na
+Digital0,DG10,000015,na
+Digital1,DG11,000016,na
+Digital2,DG12,000017,na
+Digital3,DG13,000018,na
+,
+,

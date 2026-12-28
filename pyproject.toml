@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "artist-converter"
+version = "2.0.0"
+description = "ARTISt Converter — Magali .txt to .0xl converter for flight test data"
+requires-python = ">=3.8,<3.9"
+dependencies = [
+    "PyQt5==5.15.4",
+    "PyQt5-Qt5==5.15.2",
+    "PyQt5-sip==12.11.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.2,<7",
+    "black",
+    "ruff",
+]
+
+[project.scripts]
+artist = "artist.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["artist*"]
+
+[tool.black]
+line-length = 100
+target-version = ["py38"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py38"~

@@ -1,0 +1,102 @@
+"""Toast notification widget."""
+from PyQt5.QtWidgets import QFrame, QLabel, QHBoxLayout, QWidget
+from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
+
+
+TOAST_ICONS = {
+    'success': '✓',
+    'error': '✕',
+    'warning': '⚠',
+    'info': 'ⓘ',
+}
+
+
+class Toast(QFrame):
+    """Single toast notification."""
+
+    def __init__(self, message, toast_type='info', duration_ms=3000, parent=None):
+        super().__init__(parent)
+        self.setProperty('toast', True)
+        self.setProperty('toastType', toast_type)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(10)
+
+        icon_label = QLabel(TOAST_ICONS.get(toast_type, 'ⓘ'))
+        icon_label.setProperty('toastIcon', True)
+        icon_label.setFixedWidth(20)
+        icon_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(icon_label)
+
+        text_label = QLabel(message)
+        text_label.setProperty('toastText', True)
+        text_label.setWordWrap(True)
+        layout.addWidget(text_label, 1)
+
+        self.setFixedWidth(320)
+        self.adjustSize()
+
+        QTimer.singleShot(duration_ms, self._fade_out)
+
+    def _fade_out(self):
+        self._anim = QPropertyAnimation(self, b"windowOpacity")
+        self._anim.setDuration(200)
+        self._anim.setStartValue(1.0)
+        self._anim.setEndValue(0.0)
+        self._anim.setEasingCurve(QEasingCurve.InCubic)
+        self._anim.finished.connect(self.close)
+        self._anim.start()
+
+
+class ToastManager:
+    """Manager untuk menampilkan toast di pojok kanan bawah."""
+
+    def __init__(self, parent_widget):
+        self.parent = parent_widget
+
+    def show(self, message, toast_type='info', duration_ms=3000):
+        toast = Toast(message, toast_type, duration_ms, self.parent)
+        toast.show()
+        toast.raise_()
+        self._reposition()
+
+    def _reposition(self):
+        """Atur posisi toast — stack dari bawah ke atas.
+
+        Pakai findChildren untuk hindari dangling reference.
+        """
+        # Cari semua Toast yang masih valid & visible
+        active = []
+        for child in self.parent.findChildren(Toast):
+            try:
+                if child.isVisible():
+                    active.append(child)
+            except RuntimeError:
+                continue
+
+        if not active:
+            return
+
+        parent_rect = self.parent.rect()
+        margin = 20
+        spacing = 8
+
+        y = parent_rect.height() - margin
+
+        for toast in reversed(active):
+            try:
+                toast.adjustSize()
+                w = toast.width()
+                h = toast.height()
+                x = parent_rect.width() - margin - w
+                y -= h
+                toast.move(x, y)
+                y -= spacing
+            except RuntimeError:
+                continue

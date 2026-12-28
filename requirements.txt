@@ -1,0 +1,14 @@
+# ============================================================
+# ARTISt Converter — Python Dependencies
+# ============================================================
+# Compatible: Windows 7 SP1 (x86/x64), Windows 10/11 (x64)
+# Python: 3.8.x (recommended 3.8.10)
+# ============================================================
+
+# GUI Framework — Qt 5.15 LTS, support Win7
+PyQt5==5.15.4
+PyQt5-Qt5==5.15.2
+PyQt5-sip==12.11.0
+
+# Packaging — PyInstaller 4.10 adalah versi terakhir yang support Win7
+pyinstaller==4.10
