@@ -185,7 +185,7 @@ def stream_magali_data(
                         raise ConversionCancelled("User cancelled")
 
                 line = raw_line.decode('utf-8', errors='replace').rstrip('\r\n')
-                if not line.strip():
+                if not line.strip(' -=_'):     # kosong atau garis pemisah
                     continue
 
                 sep_pos = line.find('|')

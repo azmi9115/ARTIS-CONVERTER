@@ -769,7 +769,8 @@ class TestBrokenLines(unittest.TestCase):
         self.assertEqual((res.selected_rows, res.broken_rows, res.first_broken_line), (3, 4, 6))
 
     def test_clean_file(self):
-        res = self._convert(["09:00:01.0|1|", "", "  "])
+        # Header MAGALI asli ditutup garis pemisah pada baris ke-6
+        res = self._convert(["-" * 80, "09:00:01.0|1|", "", "  "], full_time=True)
         self.assertEqual((res.selected_rows, res.broken_rows), (1, 0))
 
 
