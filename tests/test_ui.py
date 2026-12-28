@@ -460,6 +460,41 @@ class TestConverterFlow(unittest.TestCase):
         modal = TestLogRowModal(row=TestLogRow(0, "09:10:00", "09:05:00", "Terbalik"))
         self.assertFalse(modal.save_btn.isEnabled())
 
+    # ---- Bug 7 ----
+
+    def test_testlog_save_reaches_converter(self):
+        path = self.load_testlog(["09:01:00,09:01:30,Lama", "09:02:00,09:02:30,Dua"])
+        tp = self.win.testlog_page
+        tp.manager.load(path)
+        tp.manager.update(0, "09:01:00", "09:01:50", "Baru")
+        tp._on_save()
+        row = self.state.testlog_rows[0]
+        self.assertEqual((row.end, row.description), ("09:01:50", "Baru"))
+
+        # File lain yang disimpan tidak mengganggu TestLog di Converter
+        other = self.dir / "LAIN.csv"
+        other.write_text("1,10:00:00,10:01:00,Lain\n", encoding='utf-8')
+        tp.manager.load(other)
+        tp.manager.update(0, "10:00:00", "10:01:00", "Lain2")
+        tp._on_save()
+        self.assertEqual(len(self.state.testlog_rows), 2)
+
+        # Semua row dihapus lalu disimpan
+        tp.manager.load(path)
+        tp.manager.remove_many([0, 1])
+        tp._on_save()
+        self.assertFalse(self.state.has_testlog())
+
+    def test_testlog_reload_keeps_cancel_button_while_converting(self):
+        path = self.load_testlog(["09:01:00,09:01:30,Satu"])
+        self.page._set_convert_running(True)
+        self.state.reload_testlog(str(path))
+        btn = self.page.testlog_config.convert_btn
+        self.assertTrue(btn.isEnabled())
+        self.assertIn("Cancel", btn.text())
+        self.page._set_convert_running(False)
+        self.assertNotIn("Cancel", btn.text())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

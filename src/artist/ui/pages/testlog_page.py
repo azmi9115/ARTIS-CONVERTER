@@ -28,6 +28,7 @@ class TestLogPage(QWidget):
 
     event_log = pyqtSignal(str, str, str)
     toast = pyqtSignal(str, str)
+    testlog_saved = pyqtSignal(str)         # full path CSV yang disimpan
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -633,6 +634,7 @@ class TestLogPage(QWidget):
             return self._on_save_as()
         try:
             self.manager.save()
+            self.testlog_saved.emit(str(self.manager.source_file))
             self._refresh()
             self.event_log.emit('success', '✓',
                 "Saved: <b>{}</b>".format(self.manager.source_file.name))
@@ -649,6 +651,7 @@ class TestLogPage(QWidget):
             return
         try:
             self.manager.save(filename)
+            self.testlog_saved.emit(str(filename))
             self._refresh()
             self.toast.emit('success', "Saved as")
         except Exception as e:

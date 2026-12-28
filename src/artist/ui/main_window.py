@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         self.testlog_page = TestLogPage()
         self.testlog_page.event_log.connect(self.log_event)
         self.testlog_page.toast.connect(self.show_toast)
+        self.testlog_page.testlog_saved.connect(self.app_state.reload_testlog)
 
         self.parameters_page = ParametersPage()
         self.parameters_page.event_log.connect(self.log_event)

@@ -395,6 +395,10 @@ class ConverterPage(QWidget):
             )
             self.testlog_info.setToolTip("")
 
+        # TestLogConfig menyetel ulang tombolnya; saat converting harus tetap Cancel
+        if self._is_converting:
+            self.testlog_config.convert_btn.setEnabled(True)
+            self.testlog_config.convert_btn.setText("✘  Cancel")
 
     def _on_file_selected(self, magali_file):
         path = magali_file.path

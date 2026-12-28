@@ -572,6 +572,25 @@ class AppState(QObject):
         self._testlog_path = str(path) if path else None
         self.testlog_changed.emit()
 
+    def reload_testlog(self, saved_path: str):
+        """Muat ulang TestLog aktif jika file yang disimpan adalah file yang sama."""
+        if not self._testlog_path:
+            return
+        try:
+            if Path(self._testlog_path).resolve() != Path(saved_path).resolve():
+                return
+        except OSError:
+            return
+
+        from ..core.testlog_parser import parse_testlog_csv
+        try:
+            rows = parse_testlog_csv(saved_path)
+        except ValueError:      # semua row sudah dihapus
+            rows = []
+        except OSError:
+            return
+        self.set_testlog(rows, saved_path)
+
     def clear_testlog(self):
         self._testlog_rows = []
         self._testlog_path = None
