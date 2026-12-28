@@ -1,4 +1,5 @@
 """Streaming MAGALI → .0xl converter and full conversion pipeline."""
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,8 @@ class ConvertResult:
     selected_rows: int
     mismatched_rows: int = 0        # baris terpilih yang jumlah kolomnya beda dari header
     first_mismatch_line: int = 0    # nomor baris di file (1-based), 0 = tidak ada
+    broken_rows: int = 0            # baris terpotong dalam rentang, tidak ikut ditulis
+    first_broken_line: int = 0
 
 
 @dataclass
@@ -55,6 +58,11 @@ class ConvertOutputResult:
     elapsed_sec: float
     mismatched_rows: int = 0
     first_mismatch_line: int = 0
+    broken_rows: int = 0
+    first_broken_line: int = 0
+
+
+_TIME_START = re.compile(r'\d\d:\d\d:\d\d')
 
 
 def _normalize_irig_key(irig_time: str) -> str:
@@ -146,6 +154,8 @@ def stream_magali_data(
     wrapped = filtering and start_key > end_key
     day = 0
     prev_time = ''
+    in_range = not filtering    # status baris utuh terakhir terhadap rentang
+    broken = [0, 0]             # [jumlah, nomor baris pertama]
 
     with open(magali_file, 'rb', buffering=1024 * 1024) as source:
         # Skip 5 baris header (baris ke-4 = nama kolom)
@@ -175,18 +185,20 @@ def stream_magali_data(
                         raise ConversionCancelled("User cancelled")
 
                 line = raw_line.decode('utf-8', errors='replace').rstrip('\r\n')
-                if not line:
+                if not line.strip():
                     continue
 
                 sep_pos = line.find('|')
-                if sep_pos < 0:
-                    continue
-
-                irig_time = normalize_irig_time(line[:sep_pos])
-                if len(irig_time) < 8:
+                irig_time = normalize_irig_time(line[:sep_pos] if sep_pos >= 0 else line)
+                if len(irig_time) < 8 or (sep_pos < 0 and not _TIME_START.match(irig_time)):
+                    # Jamnya pun terpotong: anggap serentang dengan baris sebelumnya
+                    if in_range:
+                        broken[0] += 1
+                        broken[1] = broken[1] or total_rows + 5
                     continue
 
                 if filtering:
+                    in_range = False
                     # Normalize ke 6 digit desimal agar .000 / tanpa ms konsisten dengan .000000
                     irig_cmp = _normalize_irig_key(irig_time)
                     if wrapped:
@@ -204,6 +216,12 @@ def stream_magali_data(
                             break
                         # Rentangnya mungkin baru muncul setelah tengah malam
                         continue
+                    in_range = True
+
+                if sep_pos < 0:
+                    broken[0] += 1
+                    broken[1] = broken[1] or total_rows + 5
+                    continue
 
                 data_string = line[sep_pos + 1:]
                 checker.check(data_string, total_rows + 5)
@@ -228,7 +246,7 @@ def stream_magali_data(
             "Start ({}) harus lebih awal dari End: file sumber tidak melewati "
             "tengah malam".format(start_key[:8]))
 
-    return ConvertResult(total_rows, selected_rows, *checker.result())
+    return ConvertResult(total_rows, selected_rows, *checker.result(), *broken)
 
 
 def _output_description(job: ConvertJob) -> Optional[str]:
@@ -381,6 +399,8 @@ def do_full_convert(
                 param_count=len(mapped),
                 data_rate=file_info.data_rate,
                 elapsed_sec=perf_counter() - start_t,
+                broken_rows=convert_res.broken_rows,
+                first_broken_line=convert_res.first_broken_line,
             )
 
         # ---- 7. Write final ----
@@ -435,6 +455,8 @@ def do_full_convert(
             elapsed_sec=elapsed,
             mismatched_rows=convert_res.mismatched_rows,
             first_mismatch_line=convert_res.first_mismatch_line,
+            broken_rows=convert_res.broken_rows,
+            first_broken_line=convert_res.first_broken_line,
         )
 
     finally:

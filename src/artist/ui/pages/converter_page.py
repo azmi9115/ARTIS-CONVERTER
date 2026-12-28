@@ -35,6 +35,7 @@ class ConverterPage(QWidget):
         self._analyze_worker: Optional[AnalyzeWorker] = None
         self._analyze_req_id = 0
         self._backed_up_pairs: Set[Tuple[str, str]] = set()
+        self._timelog_warned = False
         self._is_converting = False
 
         root = QHBoxLayout(self)
@@ -342,12 +343,14 @@ class ConverterPage(QWidget):
             path: Path ke file CSV TestLog
         """
         from pathlib import Path
-        from ...core.testlog_parser import parse_testlog_csv
+        from html import escape
+        from ...core.testlog_parser import convertible_rows, read_testlog
         from ...utils.config import set_last_testlog_file
 
         path = Path(path)
         try:
-            rows = parse_testlog_csv(path)
+            doc = read_testlog(path)
+            rows = convertible_rows(doc)
         except Exception as e:
             self.event_log.emit('error', '❌',
                 "Gagal baca TestLog: {}".format(e))
@@ -364,8 +367,21 @@ class ConverterPage(QWidget):
         self.event_log.emit('success', '✓',
             "TestLog dimuat: <b>{}</b> · {} sequences".format(
                 path.name, len(rows)))
-        self.toast.emit('success',
-            "TestLog: {} sequences".format(len(rows)))
+        skipped = doc.unreadable_rows()
+        if skipped:
+            shown = "; ".join("baris {} ({} → {} {})".format(
+                r.line_no, escape(r.start or '—'), escape(r.end or '—'),
+                escape(r.description)) for r in skipped[:5])
+            if len(skipped) > 5:
+                shown += "; dan {} lainnya".format(len(skipped) - 5)
+            self.event_log.emit('warning', '⚠',
+                "<b>{} baris TestLog dilewati</b>, jamnya tidak terbaca: {}".format(
+                    len(skipped), shown))
+            self.toast.emit('warning', "TestLog: {} sequences, {} baris dilewati".format(
+                len(rows), len(skipped)))
+        else:
+            self.toast.emit('success',
+                "TestLog: {} sequences".format(len(rows)))
 
         return True
 
@@ -974,6 +990,8 @@ class ConverterPage(QWidget):
 
     def _set_convert_running(self, running: bool):
         """Ubah tombol Convert (Manual & TestLog) menjadi Cancel saat running."""
+        if running:
+            self._timelog_warned = False
         self._is_converting = running
 
         # Lock mode selector & table selection saat konversi berjalan
@@ -1046,16 +1064,29 @@ class ConverterPage(QWidget):
 
     @staticmethod
     def _timelog_status(result) -> str:
+        problems = []
         if result.mismatched_rows:
-            return 'WARNING: {} baris beda jumlah kolom (mulai baris {})'.format(
-                result.mismatched_rows, result.first_mismatch_line)
-        return 'OK'
+            problems.append('{} baris beda jumlah kolom (mulai baris {})'.format(
+                result.mismatched_rows, result.first_mismatch_line))
+        if result.broken_rows:
+            problems.append('{} baris terpotong dilewati (mulai baris {})'.format(
+                result.broken_rows, result.first_broken_line))
+        return 'WARNING: ' + '; '.join(problems) if problems else 'OK'
 
     @staticmethod
-    def _mismatch_message(result) -> str:
-        return ("<b>{} baris</b> jumlah kolomnya beda dari header, mulai baris ke-{} "
+    def _data_warnings(result) -> list:
+        """Peringatan mutu data untuk event log; kosong jika tidak ada masalah."""
+        messages = []
+        if result.mismatched_rows:
+            messages.append(
+                "<b>{} baris</b> jumlah kolomnya beda dari header, mulai baris ke-{} "
                 "file sumber · nilainya bisa masuk ke parameter yang salah".format(
                     result.mismatched_rows, result.first_mismatch_line))
+        if result.broken_rows:
+            messages.append(
+                "<b>{} baris</b> terpotong dan tidak ikut dikonversi, mulai baris ke-{} "
+                "file sumber".format(result.broken_rows, result.first_broken_line))
+        return messages
 
     def _on_convert_finished(self, result):
         """Single convert selesai."""
@@ -1089,10 +1120,15 @@ class ConverterPage(QWidget):
                 result.elapsed_sec))
 
         # Toast dengan durasi
+        warnings = self._data_warnings(result)
+        for message in warnings:
+            self.event_log.emit('warning', '⚠', message)
         if result.mismatched_rows:
-            self.event_log.emit('warning', '⚠', self._mismatch_message(result))
             self.toast.emit('warning',
                 "{} baris beda jumlah kolom — cek hasil".format(result.mismatched_rows))
+        elif warnings:
+            self.toast.emit('warning',
+                "{} baris terpotong dilewati — cek hasil".format(result.broken_rows))
         else:
             toast_msg = "Sukses 1 job → {:.2f}s".format(result.elapsed_sec)
             self.toast.emit('success', toast_msg)
@@ -1150,9 +1186,9 @@ class ConverterPage(QWidget):
                 result.output_path.name,
                 result.elapsed_sec,
                 result.selected_rows))
-        if result.mismatched_rows:
+        for message in self._data_warnings(result):
             self.event_log.emit('warning', '⚠', "[{}/{}] {}".format(
-                idx + 1, total, self._mismatch_message(result)))
+                idx + 1, total, message))
 
     def _on_batch_job_failed(self, idx, total, job, error):
         """Satu job batch gagal."""
@@ -1167,7 +1203,7 @@ class ConverterPage(QWidget):
             return
         try:
             from ...core.timelog_writer import append_timelog_entry
-            append_timelog_entry(
+            self._report_timelog(append_timelog_entry(
                 output_dir=Path(job.output_dir),
                 start_time=job.start_time,
                 end_time=job.end_time,
@@ -1178,7 +1214,7 @@ class ConverterPage(QWidget):
                 duration_sec=0.0,
                 status='FAILED: {}'.format(error[:80]),
                 timelog_format=mgr.get('convert.timelog_format', 'csv'),
-            )
+            ))
         except Exception:
             pass
 
@@ -1186,7 +1222,7 @@ class ConverterPage(QWidget):
         """Semua batch job selesai — dengan summary timing."""
         self._set_convert_running(False)
         n_empty = sum(1 for _, _, r in successes if r.selected_rows == 0)
-        n_check = sum(1 for _, _, r in successes if r.mismatched_rows)
+        n_check = sum(1 for _, _, r in successes if self._data_warnings(r))
         n_ok = len(successes) - n_empty - n_check
         n_fail = len(failures)
         n_total = len(successes) + n_fail
@@ -1285,7 +1321,7 @@ class ConverterPage(QWidget):
             return
 
         from ...core.timelog_writer import append_timelog_entry
-        append_timelog_entry(
+        self._report_timelog(append_timelog_entry(
             output_dir=result.output_path.parent,
             start_time=job.start_time,
             end_time=job.end_time,
@@ -1296,7 +1332,19 @@ class ConverterPage(QWidget):
             duration_sec=result.elapsed_sec,
             status=status,
             timelog_format=mgr.get('convert.timelog_format', 'csv'),
-        )
+        ))
+
+    def _report_timelog(self, path):
+        """Beri tahu jika riwayat tidak masuk ke TIMELOG utama (sekali per konversi)."""
+        if self._timelog_warned or (path is not None and path.stem == 'TIMELOG'):
+            return
+        self._timelog_warned = True
+        if path is None:
+            message = "Riwayat konversi tidak tercatat: TIMELOG tidak bisa ditulis"
+        else:
+            message = "TIMELOG sedang dibuka program lain, riwayat dicatat di {}".format(path.name)
+        self.event_log.emit('warning', '⚠', message)
+        self.toast.emit('warning', message)
 
     def _on_exit(self):
         """Delegasikan penutupan ke MainWindow.closeEvent (satu pintu untuk konfirmasi & cleanup)."""

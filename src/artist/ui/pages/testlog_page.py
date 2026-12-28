@@ -446,8 +446,16 @@ class TestLogPage(QWidget):
             self.event_log.emit('success', '✓',
                 "Loaded: <b>{}</b> · {} rows".format(
                     path.name, self.manager.count))
-            self.toast.emit('success',
-                "Loaded: {}".format(path.name))
+            n_bad = len(self.manager.unreadable_rows())
+            if n_bad:
+                self.event_log.emit('warning', '⚠',
+                    "<b>{} baris</b> jamnya tidak terbaca · tetap disimpan, tetapi "
+                    "tidak ikut dikonversi sampai diperbaiki".format(n_bad))
+                self.toast.emit('warning',
+                    "{} baris jamnya tidak terbaca".format(n_bad))
+            else:
+                self.toast.emit('success',
+                    "Loaded: {}".format(path.name))
         except Exception as e:
             self.event_log.emit('error', '❌',
                 "Gagal load: {}".format(e))

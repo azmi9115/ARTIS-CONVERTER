@@ -14,11 +14,11 @@ if not getattr(sys, 'frozen', False):
 # ============================================================
 # Import package artist
 # ============================================================
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QMessageBox
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 
-from artist.core.paths import ensure_directories, THEME_DIR
+from artist.core.paths import APP_DIR, THEME_DIR, check_writable
 from artist.utils.logger import setup_logging
 from artist.ui.main_window import MainWindow
 
@@ -69,13 +69,6 @@ def load_stylesheet(font_size: int = 13, font_family: str = 'Segoe UI',
 
 
 def main():
-    ensure_directories()
-    setup_logging()
-
-    logger.info("=" * 60)
-    logger.info("ARTISt Converter V2.0 — Starting")
-    logger.info("=" * 60)
-
     # High DPI
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
@@ -84,6 +77,22 @@ def main():
     app.setApplicationName("ARTISt Converter")
     app.setOrganizationName("ARTISt")
     app.setApplicationVersion("2.0.0")
+
+    try:
+        check_writable()
+        setup_logging()
+    except OSError as e:
+        QMessageBox.critical(
+            None, "ARTISt Converter",
+            "Folder aplikasi tidak bisa ditulis:\n{}\n\n"
+            "Pengaturan, parameter, dan log disimpan di folder itu. Pindahkan "
+            "seluruh folder aplikasi ke lokasi yang bisa ditulis (misalnya "
+            "D:\\ atau Documents), lalu jalankan lagi.\n\n{}".format(APP_DIR, e))
+        sys.exit(1)
+
+    logger.info("=" * 60)
+    logger.info("ARTISt Converter V2.0 — Starting")
+    logger.info("=" * 60)
 
     from artist.core.settings import SettingsManager
     mgr = SettingsManager.instance()

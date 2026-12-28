@@ -285,6 +285,76 @@ class TestConverterFlow(unittest.TestCase):
         with open(self.dir / "TIMELOG.csv", encoding='utf-8', newline='') as f:
             return list(csv.DictReader(f))
 
+    # ---- Data yang dilewati harus kelihatan ----
+
+    def test_converter_warns_about_unreadable_testlog_rows(self):
+        self.load_testlog(["09:00:01,09:00:02,A", "9:2,09:00:03,<B>"])
+        self.assertEqual(len(self.state.testlog_rows), 1)
+        warnings = [x for t, x in self.events if t == 'warning']
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("baris 3", warnings[0])
+        self.assertIn("&lt;B&gt;", warnings[0])
+        self.assertIn('warning', [t for t, _ in self.toasts])
+
+    def test_testlog_page_shows_and_keeps_unreadable_rows(self):
+        path = self.dir / "T.csv"
+        path.write_text("No,Start Time,End Time,Description,Pilot\n"
+                        "1,09:00:01,09:00:02,A,Budi\n2,9:2,09:00:03,B,Sari\n",
+                        encoding='utf-8')
+        page = self.win.testlog_page
+        toasts = []
+        page.toast.connect(lambda t, x: toasts.append(t))
+        page._load_csv(path)
+        self.assertEqual(toasts, ['warning'])
+        self.assertEqual(page.manager.count, 2)
+        page.manager.update(0, "09:00:01", "09:00:05", "A")
+        page._on_save()
+        self.assertIn("2,9:2,09:00:03,B,Sari", path.read_text(encoding='utf-8'))
+
+    def test_edit_dialog_requires_new_time_for_unreadable_row(self):
+        from artist.core.testlog_parser import TestLogRow
+        from artist.ui.widgets.testlog_row_modal import TestLogRowModal
+        modal = TestLogRowModal(row=TestLogRow(0, "9:2", "09:03:00", "B"))
+        self.addCleanup(modal.deleteLater)
+        self.assertFalse(modal.save_btn.isEnabled())
+        modal.start_input.set_value("09:02:00")
+        self.assertTrue(modal._validate())
+
+    def test_broken_lines_are_reported(self):
+        path = self.write_magali(["09:00:0{}.000".format(i) for i in range(5)])
+        path.write_bytes(path.read_bytes() + b"09:00:05.0\r\n")
+        self.load_source(path)
+        self.state.set_full_time(True)
+        self.convert()
+        self.assertTrue(any(t == 'warning' and "1 baris" in x for t, x in self.events))
+        self.assertEqual(self.toasts[-1][0], 'warning')
+        self.assertIn("WARNING", self.timelog()[0]['Status'])
+
+    def test_locked_timelog_is_reported(self):
+        from unittest import mock
+        self.load_source(self.write_magali(
+            ["09:00:0{}.000".format(i) for i in range(5)]))
+        self.state.set_full_time(True)
+        for returned, text in ((self.dir / "TIMELOG_2.csv", "TIMELOG_2.csv"),
+                               (None, "tidak tercatat")):
+            with mock.patch('artist.core.timelog_writer.append_timelog_entry',
+                            return_value=returned):
+                self.convert()
+            self.assertTrue(any(t == 'warning' and text in x for t, x in self.events))
+            self.assertIn('warning', [t for t, _ in self.toasts])
+
+    def test_startup_in_read_only_folder_shows_message(self):
+        from unittest import mock
+        from artist import main as app_main
+        with mock.patch.object(app_main, 'QApplication'), \
+                mock.patch.object(app_main, 'QMessageBox') as box, \
+                mock.patch.object(app_main, 'check_writable',
+                                  side_effect=PermissionError(13, "denied")):
+            with self.assertRaises(SystemExit) as ctx:
+                app_main.main()
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertIn("tidak bisa ditulis", box.critical.call_args[0][2])
+
     # ---- Bug 1 ----
 
     def test_batch_duplicate_descriptions_do_not_overwrite(self):

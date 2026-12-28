@@ -4,6 +4,7 @@ from typing import Dict, List, Optional
 from dataclasses import dataclass
 
 from .exceptions import ParameterNotFoundError
+from .text_io import read_text
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ class ParameterDB:
         return db
 
     def load(self, parameter_file: Path):
-        """Load parameter dari file .art (streaming, hemat memori)."""
+        """Load parameter dari file .art (UTF-8, UTF-8 BOM, atau ANSI)."""
         parameter_file = Path(parameter_file)
         if not parameter_file.exists():
             raise FileNotFoundError(
@@ -49,9 +50,9 @@ class ParameterDB:
         self._lookup.clear()
         self.source_file = parameter_file
 
-        with open(parameter_file, 'r', encoding='utf-8',
-                  buffering=64 * 1024) as f:
-            for line_no, line in enumerate(f, 1):
+        text, _ = read_text(parameter_file)
+        if text:
+            for line in text.splitlines():
                 line = line.strip()
                 if not line:
                     continue

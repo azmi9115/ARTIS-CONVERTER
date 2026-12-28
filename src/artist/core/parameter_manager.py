@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Dict, Optional, Tuple
 
+from .text_io import read_text, write_text
+
 
 @dataclass
 class Parameter:
@@ -28,6 +30,7 @@ class ParameterManager:
         self._entries: List[Parameter] = []
         self.source_file: Optional[Path] = None
         self.dirty = False
+        self._encoding = 'utf-8'
 
     # ============================================================
     # PROPERTIES
@@ -51,24 +54,8 @@ class ParameterManager:
         if not path.exists():
             raise FileNotFoundError("File tidak ditemukan: {}".format(path))
 
-        entries = []
-        with open(path, 'r', encoding='utf-8', buffering=64 * 1024) as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                parts = line.split(',')
-                if len(parts) < 4:
-                    continue
-                key = parts[0].strip()
-                if not key:
-                    continue
-                entries.append(Parameter(
-                    key=key,
-                    symbol=parts[1].strip(),
-                    par_num=parts[2].strip(),
-                    unit=parts[3].strip(),
-                ))
+        text, self._encoding = read_text(path)
+        entries = self._parse(text)
 
         self._entries = entries
         self.source_file = path
@@ -82,11 +69,8 @@ class ParameterManager:
 
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(target, 'w', encoding='utf-8',
-                  newline='\n', buffering=64 * 1024) as f:
-            for p in self._entries:
-                f.write("{},{},{},{}\n".format(
-                    p.key, p.symbol, p.par_num, p.unit))
+        write_text(target, ''.join("{},{},{},{}\n".format(
+            p.key, p.symbol, p.par_num, p.unit) for p in self._entries), self._encoding)
 
         self.source_file = target
         self.dirty = False
@@ -222,18 +206,12 @@ class ParameterManager:
 
     def parse_csv(self, path) -> List[Parameter]:
         """Parse file CSV/.art tanpa mengubah state."""
-        path = Path(path)
+        return self._parse(read_text(path)[0])
+
+    @staticmethod
+    def _parse(text: str) -> List[Parameter]:
         entries: List[Parameter] = []
-        encoding = 'utf-8-sig'
-
-        try:
-            with open(path, 'r', encoding=encoding) as f:
-                lines = f.readlines()
-        except UnicodeDecodeError:
-            with open(path, 'r', encoding='latin-1') as f:
-                lines = f.readlines()
-
-        for line in lines:
+        for line in text.splitlines():
             line = line.strip()
             if not line:
                 continue

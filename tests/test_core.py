@@ -635,7 +635,163 @@ class TestNonUtf8Source(unittest.TestCase):
             self.assertEqual(res.selected_rows, 5)
 
 
+class TestTestLogKeepsData(unittest.TestCase):
+    """Save TestLog tidak boleh menghilangkan baris atau kolom dari file."""
+
+    def _write(self, text, encoding='utf-8'):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        path = Path(td.name) / "TESTLOG.csv"
+        path.write_bytes(text.encode(encoding))
+        return path
+
+    def test_unreadable_rows_and_extra_columns_survive_save(self):
+        path = self._write(
+            "TESTLOG N219,,,,\n"
+            "No,Start Time,End Time,Description,Pilot\n"
+            "1,09:00:00,09:01:00,A,Budi\n"
+            "2,9:2,09:03:00,B,Sari\n"
+            "3,09:04:00,,C,Sari\n"
+            "4,09.05.00,09.06.00,D,Budi\n"
+            "5,09:07:00\n")
+        mgr = TestLogManager()
+        mgr.load(path)
+        self.assertEqual(mgr.count, 5)
+        self.assertEqual([r.description for r in mgr.unreadable_rows()], ["B", "C", ""])
+        self.assertEqual({i.row_index for i in mgr.validate_all() if i.is_error}, {1, 2, 4})
+        self.assertEqual(mgr.rows[3].start, "09:05:00")
+
+        mgr.update(0, "09:00:10", "09:01:00", "A2")
+        mgr.add("09:10:00", "09:11:00", "baru")
+        mgr.save()
+        self.assertEqual(path.read_text(encoding='utf-8').splitlines(), [
+            "TESTLOG N219,,,,",
+            "No,Start Time,End Time,Description,Pilot",
+            "1,09:00:10,09:01:00,A2,Budi",
+            "2,9:2,09:03:00,B,Sari",
+            "3,09:04:00,,C,Sari",
+            "4,09:05:00,09:06:00,D,Budi",
+            "5,09:07:00,,,",
+            "6,09:10:00,09:11:00,baru,",
+        ])
+
+    def test_parser_returns_only_convertible_rows(self):
+        path = self._write("No,Start Time,End Time,Description\n"
+                           "1,09:00:00,09:01:00,A\n2,9:2,09:03:00,B\n")
+        self.assertEqual([r.description for r in parse_testlog_csv(path)], ["A"])
+        from artist.core.testlog_parser import read_testlog
+        bad = read_testlog(path).unreadable_rows()
+        self.assertEqual([(r.line_no, r.start) for r in bad], [(3, "9:2")])
+
+    def test_semicolon_csv(self):
+        text = ("No;Start Time;End Time;Description;Date\n"
+                "1;09:00:00;09:01:00;Trim, flap;04/09/2026\n")
+        for encoding in ('utf-8', 'utf-8-sig'):
+            path = self._write(text, encoding)
+            mgr = TestLogManager()
+            mgr.load(path)
+            self.assertEqual(mgr.rows[0].description, "Trim, flap")
+            mgr.save()
+            self.assertEqual(path.read_bytes().decode(encoding).splitlines(), text.splitlines())
+            self.assertEqual(path.read_bytes()[:3] == b'\xef\xbb\xbf', encoding == 'utf-8-sig')
+
+    def test_headerless_formats(self):
+        for text in ("1,09:00:00,09:01:00,Engine start to end,X\n2,9:2,09:03:00,B,Y\n",
+                     "9:2,09:03:00,B\n09:00:00,09:01:00,Engine start to end\n"):
+            path = self._write(text)
+            mgr = TestLogManager()
+            mgr.load(path)
+            mgr.save()
+            mgr.load(path)
+            self.assertEqual({(r.start, r.description) for r in mgr.rows},
+                             {("09:00:00", "Engine start to end"), ("9:2", "B")})
+            self.assertEqual(",B,Y" in path.read_text(encoding='utf-8'), ",Y" in text)
+
+    def test_merge_keeps_unreadable_rows(self):
+        a = self._write("No,Start Time,End Time,Description,Pilot\n1,09:00:00,09:01:00,A,Budi\n")
+        b = self._write("No;Pilot;Start Time;End Time;Description\n1;Sari;9:2;09:03:00;B\n")
+        mgr = TestLogManager()
+        mgr.load(a)
+        self.assertEqual(mgr.merge_with(b), 1)
+        mgr.save()
+        self.assertIn(",9:2,09:03:00,B,Sari", a.read_text(encoding='utf-8'))
+
+    def test_not_a_testlog(self):
+        for text in ("", "abc\ndef\n", "No,Start Time,End Time,Description\n"):
+            with self.assertRaises(ValueError):
+                TestLogManager().load(self._write(text))
+
+
+class TestParameterEncoding(unittest.TestCase):
+
+    def test_bom_and_ansi_files(self):
+        text = "13010,DALH,13010,\u00b0C\n13020,DARH,13020,DEG\n"
+        with tempfile.TemporaryDirectory() as td:
+            for encoding in ('utf-8', 'utf-8-sig', 'cp1252'):
+                path = Path(td) / "p.art"
+                path.write_bytes(text.encode(encoding))
+                db = ParameterDB.from_file(path)
+                self.assertEqual(len(db), 2)
+                self.assertEqual(db.must_get('13010').unit, "\u00b0C")
+                mgr = ParameterManager()
+                mgr.load(path)
+                self.assertEqual(mgr.entries[0].key, '13010')
+                self.assertEqual(mgr.parse_csv(path)[0].unit, "\u00b0C")
+                mgr.save()
+                self.assertEqual(path.read_bytes(), text.encode(encoding))
+
+
+class TestBrokenLines(unittest.TestCase):
+    """Baris tanpa '|' (terpotong) dihitung, tidak hilang diam-diam."""
+
+    def _convert(self, rows, **kw):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            mag = td_path / "OPS522_FN277_24092026_10.txt"
+            mag.write_text("H1\nH2\nH3\nTIME|13010|\n---\n" + "\n".join(rows) + "\n",
+                           encoding='utf-8')
+            return do_full_convert(ConvertJob(
+                magali_path=mag, output_dir=td_path,
+                parameter_db=ParameterDB.from_file(_write_sample_art(td_path / "p.art")),
+                aircraft="PD1", start_time="09:00:01", end_time="09:00:02",
+                description="x", **kw))
+
+    ROWS = ["09:00:00.0", "09:00:01.0|1|", "09:00:01.5", "09:0", "", "09:00:02.0|2|",
+            "09:00:03.0|3|", "09:00:04.0"]
+
+    def test_counted_in_range(self):
+        res = self._convert(self.ROWS)
+        self.assertEqual((res.selected_rows, res.broken_rows, res.first_broken_line), (2, 2, 8))
+        self.assertEqual(res.mismatched_rows, 0)
+
+    def test_counted_full_time(self):
+        res = self._convert(self.ROWS, full_time=True)
+        self.assertEqual((res.selected_rows, res.broken_rows, res.first_broken_line), (3, 4, 6))
+
+    def test_clean_file(self):
+        res = self._convert(["09:00:01.0|1|", "", "  "])
+        self.assertEqual((res.selected_rows, res.broken_rows), (1, 0))
+
+
 class TestTestLogAndScannerAndUtils(unittest.TestCase):
+
+    def test_timelog_locked_goes_to_second_file(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            real_open = open
+
+            def fake_open(path, mode='r', *args, **kwargs):
+                if Path(path).name == 'TIMELOG.csv' and 'a' in mode:
+                    raise PermissionError(13, "Permission denied")
+                return real_open(path, mode, *args, **kwargs)
+
+            args = (Path(td), "1", "2", "x", "o.0xl", 10, "PD1")
+            append_timelog_entry(*args)
+            with mock.patch('builtins.open', side_effect=fake_open):
+                self.assertEqual(append_timelog_entry(*args).name, 'TIMELOG_2.csv')
+            self.assertEqual(append_timelog_entry(*args).name, 'TIMELOG.csv')
+            self.assertEqual(len((Path(td) / 'TIMELOG_2.csv').read_text().splitlines()), 2)
+
 
     def test_testlog_parser_and_manager(self):
         with tempfile.TemporaryDirectory() as td:
@@ -664,7 +820,8 @@ class TestTestLogAndScannerAndUtils(unittest.TestCase):
             # merge_with harus sudah auto-sort by start time
             self.assertEqual(mgr.rows[0].start, "03:05:00")
             self.assertEqual(mgr.rows[1].start, "03:10:00")
-            self.assertEqual(mgr.validate_all(), [])
+            # Baris yang tidak terbaca tetap ada dan ditandai, bukan dibuang
+            self.assertEqual({i.row_index for i in mgr.validate_all()}, {2})
 
     def test_scanner_and_analyzer(self):
         with tempfile.TemporaryDirectory() as td:

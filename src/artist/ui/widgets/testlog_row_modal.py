@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QTimer
 
+from ...core.testlog_parser import _is_valid_time
 from ...core.time_utils import looks_like_midnight_range
 from .time_input import TimeInput
 from ..theme import C
@@ -109,8 +110,9 @@ class TestLogRowModal(QDialog):
         layout.addLayout(btn_row)
 
         if row:
-            self.start_input.set_value(row.start)
-            self.end_input.set_value(row.end)
+            # Jam yang tidak terbaca dikosongkan supaya wajib diisi ulang
+            self.start_input.set_value(row.start if _is_valid_time(row.start) else '::')
+            self.end_input.set_value(row.end if _is_valid_time(row.end) else '::')
             self.desc_input.setText(row.description)
 
         self._validate()

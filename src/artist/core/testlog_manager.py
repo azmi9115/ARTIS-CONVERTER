@@ -3,7 +3,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Dict, Tuple
 
-from .testlog_parser import TestLogRow, parse_testlog_csv, _is_valid_time
+from .testlog_parser import TestLogDocument, TestLogRow, read_testlog, _is_valid_time
+from .text_io import write_text
 from .time_utils import looks_like_midnight_range
 
 
@@ -30,6 +31,7 @@ class TestLogManager:
     """
 
     def __init__(self):
+        self._doc = TestLogDocument()
         self._rows: List[TestLogRow] = []
         self.source_file: Optional[Path] = None
         self.dirty = False
@@ -60,36 +62,28 @@ class TestLogManager:
         if not path.exists():
             raise FileNotFoundError("File tidak ditemukan: {}".format(path))
 
-        rows = parse_testlog_csv(path)
-        self._rows = rows
+        self._doc = read_testlog(path)
+        self._rows = self._doc.rows
         self.source_file = path
         self.dirty = False
 
-    def save(self, path=None) -> None:
-        """Save ke CSV.
+    def unreadable_rows(self) -> List[TestLogRow]:
+        """Baris yang start/end-nya tidak terbaca; tetap disimpan apa adanya."""
+        return self._doc.unreadable_rows()
 
-        Format:
+    def save(self, path=None) -> None:
+        """Save ke CSV dengan susunan kolom file asal.
+
+        TestLog baru memakai format:
             No,Start Time,End Time,Description
             1,03:06:40,03:09:50,Trim check & Flap
         """
-        import csv
-
         target = Path(path) if path else self.source_file
         if not target:
             raise ValueError("Tidak ada file tujuan")
 
         target.parent.mkdir(parents=True, exist_ok=True)
-
-        with open(target, 'w', encoding='utf-8', newline='') as f:
-            writer = csv.writer(f)
-            writer.writerow(['No', 'Start Time', 'End Time', 'Description'])
-            for i, row in enumerate(self._rows):
-                writer.writerow([
-                    i + 1,
-                    row.start,
-                    row.end,
-                    row.description,
-                ])
+        write_text(target, self.serialize_csv(), self._doc.encoding)
 
         self.source_file = target
         self.dirty = False
@@ -155,18 +149,11 @@ class TestLogManager:
             Jumlah row yang di-append.
         """
         other_path = Path(other_path)
-        other_rows = parse_testlog_csv(other_path)
-
-        for r in other_rows:
-            self._rows.append(TestLogRow(
-                index=0,  # akan di-reindex
-                start=r.start,
-                end=r.end,
-                description=r.description,
-            ))
+        other = read_testlog(other_path)
+        self._rows.extend([self._doc.adopt(r, other) for r in other.rows])
 
         self.sort_by_start()
-        return len(other_rows)
+        return len(other.rows)
 
     def sort_by_start(self) -> None:
         """Sort rows by start time."""
@@ -270,11 +257,4 @@ class TestLogManager:
 
     def serialize_csv(self) -> str:
         """Return CSV text."""
-        import io
-        import csv
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        writer.writerow(['No', 'Start Time', 'End Time', 'Description'])
-        for i, r in enumerate(self._rows):
-            writer.writerow([i + 1, r.start, r.end, r.description])
-        return buf.getvalue()
+        return self._doc.to_csv(self._rows)

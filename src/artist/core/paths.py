@@ -1,4 +1,5 @@
 """Portable path resolution untuk aplikasi."""
+import os
 import sys
 from pathlib import Path
 
@@ -49,6 +50,16 @@ def ensure_directories():
 
     # Copy default parameters dari bundle ke user folder (kalau belum ada)
     _ensure_user_parameters()
+
+
+def check_writable():
+    """Raise OSError jika folder config atau logs tidak bisa ditulis."""
+    ensure_directories()
+    for folder in (CONFIG_DIR, LOGS_DIR):
+        probe = folder / '.cek_tulis_{}'.format(os.getpid())
+        with open(probe, 'w'):
+            pass
+        probe.unlink()
 
 
 def _ensure_user_parameters():

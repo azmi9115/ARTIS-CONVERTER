@@ -1,10 +1,12 @@
 """TIMELOG writer — robust append CSV atau TXT."""
 import csv
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+logger = logging.getLogger(__name__)
 
 TIMELOG_HEADER = [
     'Start Time', 'End Time', 'Description',
@@ -47,60 +49,52 @@ def append_timelog_entry(
 ) -> Optional[Path]:
     """Append satu entry ke TIMELOG.csv atau TIMELOG.txt di output_dir.
 
+    Jika file itu terkunci (mis. dibuka di Excel), entry ditulis ke TIMELOG_2.
+    Return path yang ditulis, atau None jika keduanya gagal.
+
     - Append mode (tidak overwrite)
     - Auto-create header jika file baru
     - Robust terhadap file existing tanpa trailing newline
     - Tidak menambah blank line
     """
-    try:
-        output_dir = Path(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
+    fmt = 'txt' if (timelog_format or 'csv').lower() == 'txt' else 'csv'
+    row_values = [
+        start_time,
+        end_time,
+        description,
+        output_file,
+        rate,
+        aircraft,
+        datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        "{:.2f}s".format(duration_sec),
+        status,
+    ]
 
-        fmt = (timelog_format or 'csv').lower()
-        row_values = [
-            start_time,
-            end_time,
-            description,
-            output_file,
-            rate,
-            aircraft,
-            datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-            "{:.2f}s".format(duration_sec),
-            status,
-        ]
+    for name in ('TIMELOG', 'TIMELOG_2'):
+        path = Path(output_dir) / '{}.{}'.format(name, fmt)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _append_row(path, row_values, fmt)
+            return path
+        except OSError as e:
+            logger.warning("Gagal menulis %s: %s", path, e)
+    return None
 
+
+def _append_row(path: Path, row_values: list, fmt: str) -> None:
+    is_new = (not path.exists()) or (path.stat().st_size == 0)
+    needs_newline = not is_new and not _file_ends_with_newline(path)
+
+    with open(path, 'a', encoding='utf-8', newline='\n' if fmt == 'txt' else '') as f:
+        # File existing mungkin tidak berakhir newline (mis. crash di tengah write)
+        if needs_newline:
+            f.write('\n')
         if fmt == 'txt':
-            timelog_path = output_dir / 'TIMELOG.txt'
-            is_new = (not timelog_path.exists()) or (timelog_path.stat().st_size == 0)
-
-            if not is_new and not _file_ends_with_newline(timelog_path):
-                with open(timelog_path, 'a', encoding='utf-8', newline='\n') as f:
-                    f.write('\n')
-
-            with open(timelog_path, 'a', encoding='utf-8', newline='\n') as f:
-                if is_new:
-                    f.write("\t".join(TIMELOG_HEADER) + "\n")
-                f.write("\t".join(str(v) for v in row_values) + "\n")
-            return timelog_path
-
-        timelog_path = output_dir / 'TIMELOG.csv'
-
-        # Cek apakah file baru / kosong
-        is_new = (not timelog_path.exists()) or (timelog_path.stat().st_size == 0)
-
-        # Pastikan newline di akhir sebelum append (kalau file existing
-        # tidak berakhir newline — mis. crash di tengah write)
-        if not is_new and not _file_ends_with_newline(timelog_path):
-            with open(timelog_path, 'a', encoding='utf-8', newline='') as f:
-                f.write('\n')
-
-        with open(timelog_path, 'a', encoding='utf-8', newline='') as f:
+            if is_new:
+                f.write("\t".join(TIMELOG_HEADER) + "\n")
+            f.write("\t".join(str(v) for v in row_values) + "\n")
+        else:
             writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
             if is_new:
                 writer.writerow(TIMELOG_HEADER)
             writer.writerow(row_values)
-
-        return timelog_path
-    except (OSError, Exception) as e:
-        print("TIMELOG append error:", e)
-        return None
