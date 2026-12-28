@@ -1024,11 +1024,29 @@ class ConverterPage(QWidget):
             win.set_progress(
                 win.progress_bar.value(), text)
 
+    _EMPTY_STATUS = 'WARNING: 0 baris, file tidak dibuat'
+
+    @staticmethod
+    def _empty_message(job) -> str:
+        rng = " di {} → {}".format(job.start_time, job.end_time) if job else ""
+        return ("<b>0 baris data</b>{} · file tidak dibuat, "
+                "file lama (jika ada) tidak diubah".format(rng))
+
     def _on_convert_finished(self, result):
         """Single convert selesai."""
         self._set_convert_running(False)
 
         job = getattr(self, '_last_job', None)
+
+        if result.selected_rows == 0:
+            if job is not None:
+                self._append_timelog(job, result, self._EMPTY_STATUS)
+            self.event_log.emit('warning', '⚠', self._empty_message(job))
+            self.toast.emit('warning', "0 baris data — file tidak dibuat")
+            win = self.window()
+            if hasattr(win, 'set_progress'):
+                win.set_progress(0, "No data")
+            return
 
         if job is not None:
             self._ensure_parlist_backup(result.output_path.parent)
@@ -1080,6 +1098,14 @@ class ConverterPage(QWidget):
 
     def _on_batch_job_finished(self, idx, total, job, result):
         """Satu job batch selesai."""
+        if result.selected_rows == 0:
+            self._append_timelog(job, result, self._EMPTY_STATUS)
+            self.event_log.emit('warning', '⚠',
+                "[{}/{}] <b>{}</b>: {}".format(
+                    idx + 1, total, job.description or job.start_time,
+                    self._empty_message(job)))
+            return
+
         self._ensure_parlist_backup(result.output_path.parent)
         self._append_timelog(job, result, 'OK')
 
@@ -1126,12 +1152,13 @@ class ConverterPage(QWidget):
     def _on_batch_finished(self, successes, failures, total_elapsed):
         """Semua batch job selesai — dengan summary timing."""
         self._set_convert_running(False)
-        n_ok = len(successes)
+        n_empty = sum(1 for _, _, r in successes if r.selected_rows == 0)
+        n_ok = len(successes) - n_empty
         n_fail = len(failures)
-        n_total = n_ok + n_fail
+        n_total = n_ok + n_empty + n_fail
 
         # Hitung statistik waktu
-        if n_ok > 0:
+        if successes:
             per_job = [r.elapsed_sec for _, _, r in successes]
             avg_sec = sum(per_job) / len(per_job)
             min_sec = min(per_job)
@@ -1152,22 +1179,29 @@ class ConverterPage(QWidget):
             "<b>Batch selesai</b> · {} jobs · "
             "{:.2f}s total".format(n_total, total_elapsed)
         )
-        self.event_log.emit('success', '✓', summary)
+        if n_fail or n_empty:
+            self.event_log.emit('warning', '⚠', summary)
+        else:
+            self.event_log.emit('success', '✓', summary)
 
         detail = (
-            "Sukses: <b>{}</b> · Gagal: <b>{}</b> · "
+            "Sukses: <b>{}</b> · Kosong: <b>{}</b> · Gagal: <b>{}</b> · "
             "Avg: <b>{:.2f}s</b> · Min: {:.2f}s · Max: {:.2f}s".format(
-                n_ok, n_fail, avg_sec, min_sec, max_sec)
+                n_ok, n_empty, n_fail, avg_sec, min_sec, max_sec)
         )
         self.event_log.emit('info', '·', detail)
 
         # Toast dengan info lengkap
-        if n_fail == 0:
+        if n_fail == 0 and n_empty == 0:
             toast_msg = "Success {} Job(s) → {}".format(n_ok, total_str)
             toast_type = 'success'
         else:
-            toast_msg = "Selesai: {} sukses, {} gagal → {}".format(
-                n_ok, n_fail, total_str)
+            parts = ["{} sukses".format(n_ok)]
+            if n_empty:
+                parts.append("{} kosong".format(n_empty))
+            if n_fail:
+                parts.append("{} gagal".format(n_fail))
+            toast_msg = "Selesai: {} → {}".format(", ".join(parts), total_str)
             toast_type = 'warning'
 
         # print("[TOAST-DEBUG] Batch toast:", toast_msg)   # ← debug
@@ -1220,7 +1254,7 @@ class ConverterPage(QWidget):
             start_time=job.start_time,
             end_time=job.end_time,
             description=job.description,
-            output_file=result.output_path.name,
+            output_file=result.output_path.name if result.selected_rows else '—',
             rate=result.data_rate,
             aircraft=job.aircraft,
             duration_sec=result.elapsed_sec,

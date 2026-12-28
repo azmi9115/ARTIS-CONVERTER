@@ -302,6 +302,34 @@ class TestConverterFlow(unittest.TestCase):
         for name in names:
             self.assertEqual(self.questions[0].count(name), 1)
 
+    # ---- Bug 2 ----
+
+    def test_single_zero_rows_is_warning(self):
+        self.load_source(self.write_magali(["09:00:00.000", "09:00:09.000"]))
+        self.state.set_manual_start("15:00:00")
+        self.state.set_manual_end("15:01:00")
+        self.convert()
+        self.assertEqual([t for t, _ in self.toasts], ['warning'])
+        self.assertIn("0 baris", self.toasts[0][1])
+        self.assertNotIn('success', [t for t, _ in self.events])
+        self.assertEqual(self.outputs(), [])
+        row = self.timelog()[0]
+        self.assertTrue(row['Status'].startswith("WARNING: 0 baris"), row)
+        self.assertEqual(row['Output File'], '—')
+
+    def test_batch_zero_rows_in_summary(self):
+        self.load_source(self.write_magali(
+            ["09:00:0{}.000".format(i) for i in range(9)]))
+        self.load_testlog(["09:00:01,09:00:02,Ada", "12:00:00,12:01:00,Kosong"])
+        self.convert()
+        self.assertEqual(self.toasts[-1][0], 'warning')
+        self.assertIn("1 kosong", self.toasts[-1][1])
+        self.assertIn("1 sukses", self.toasts[-1][1])
+        self.assertTrue(any("Kosong: <b>1</b>" in x for _, x in self.events))
+        self.assertEqual([r['Status'][:16] for r in self.timelog()],
+                         ['OK', 'WARNING: 0 baris'])
+        self.assertEqual(len(self.outputs()), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

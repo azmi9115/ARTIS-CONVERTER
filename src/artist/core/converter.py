@@ -44,7 +44,7 @@ class ConvertJob:
 
 @dataclass
 class ConvertOutputResult:
-    """Hasil convert."""
+    """Hasil convert. Jika selected_rows == 0, output_path tidak ditulis."""
     output_path: Path
     total_rows: int
     selected_rows: int
@@ -287,6 +287,17 @@ def do_full_convert(
             status_cb("Creating output file...")
 
         output_path = compute_job_output_path(job)
+
+        # Tanpa baris data: jangan buat file kosong / menimpa hasil lama
+        if convert_res.selected_rows == 0:
+            return ConvertOutputResult(
+                output_path=output_path,
+                total_rows=convert_res.total_rows,
+                selected_rows=0,
+                param_count=len(mapped),
+                data_rate=file_info.data_rate,
+                elapsed_sec=perf_counter() - start_t,
+            )
 
         # ---- 7. Write final ----
         if status_cb:

@@ -428,6 +428,33 @@ class TestUniqueBatchOutput(unittest.TestCase):
                  "PD1_OPS522_FN277_24092026_3_10.0xl"])
 
 
+class TestConversionWarnings(unittest.TestCase):
+    """Bug 2 & 3: hasil kosong dan baris yang tidak cocok dengan header."""
+
+    def _convert(self, td, start="02:26:41", end="02:26:44"):
+        art = _write_sample_art(td / "parameter1.art")
+        mag = td / "OPS522_FN277_24092026_10.txt"
+        if not mag.exists():
+            _write_sample_magali(mag)
+        return do_full_convert(ConvertJob(
+            magali_path=mag, output_dir=td / "out",
+            parameter_db=ParameterDB.from_file(art), aircraft="PD1",
+            start_time=start, end_time=end, description="X"))
+
+    def test_zero_rows_does_not_touch_existing_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            good = self._convert(td)
+            before = good.output_path.read_bytes()
+            res = self._convert(td, "15:00:00", "15:01:00")
+            self.assertEqual(res.selected_rows, 0)
+            self.assertEqual(res.output_path, good.output_path)
+            self.assertEqual(good.output_path.read_bytes(), before)
+            good.output_path.unlink()
+            self._convert(td, "15:00:00", "15:01:00")
+            self.assertEqual(list((td / "out").iterdir()), [])
+
+
 class TestTestLogAndScannerAndUtils(unittest.TestCase):
 
     def test_testlog_parser_and_manager(self):
