@@ -4,12 +4,13 @@ Aplikasi desktop Windows untuk mengubah data uji terbang hasil export MAGALI (`.
 
 ## Instalasi
 
-### Cara A: pakai versi `.exe` (tanpa Python)
+### Cara A: pakai installer (disarankan, tanpa Python)
 
-1. Dapatkan folder `ARTISt_Converter` hasil build (lihat [Membuat `.exe`](#membuat-exe)).
-2. Salin **seluruh isi folder**, bukan hanya file `.exe`-nya, ke komputer tujuan.
-3. Taruh di folder yang bisa ditulis, misalnya `D:\ARTISt_Converter`. Jangan di `C:\Program Files`, karena aplikasi menyimpan pengaturan dan log di foldernya sendiri.
-4. Klik dua kali `ARTISt_Converter.exe`.
+1. Buka [halaman Release terbaru](https://github.com/azmi9115/ARTIS-CONVERTER/releases/latest) dan unduh file `ARTISt_Converter_Setup_….exe`.
+2. Klik dua kali file itu. Tidak perlu hak admin. Kalau muncul "Windows protected your PC", klik **More info → Run anyway**. Peringatan ini muncul karena installer belum punya tanda tangan digital.
+3. Ikuti langkahnya sampai selesai, lalu buka dari Start Menu.
+
+Untuk memperbarui, jalankan installer versi baru. Pengaturan dan parameter yang sudah diubah tetap tersimpan, juga setelah uninstall.
 
 ### Cara B: jalankan dari kode sumber
 
@@ -117,9 +118,10 @@ Perhatikan peringatan di **EVENT STREAM**, misalnya baris yang terpotong atau ju
 | `Ctrl+,` | Settings |
 | `F1` | About |
 
-## Membuat `.exe`
+## Membuat `.exe` dan installer
 
-Setelah `setup.bat` selesai, jalankan `build.bat`. Hasilnya ada di `dist\ARTISt_Converter\`.
+1. Setelah `setup.bat` selesai, jalankan `build.bat`. Hasilnya ada di `dist\ARTISt_Converter\`. Folder ini bisa langsung dipakai tanpa installer, asal disalin utuh.
+2. Untuk membuat installer, pasang [Inno Setup 6](https://jrsoftware.org/isinfo.php), buka `installer.iss`, lalu klik **Compile**. Hasilnya ada di folder `installer\`.
 
 > `build.bat` **menghapus folder `dist` lama**, termasuk pengaturan di dalamnya. Salin dulu folder `config`-nya kalau masih dipakai.
 
