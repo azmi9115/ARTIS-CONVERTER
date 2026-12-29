@@ -16,6 +16,9 @@ build/
 dist/
 *.spec
 
+# Hasil installer (Inno Setup)
+/installer/
+
 # App runtime
 config/*.json
 logs/*.log
